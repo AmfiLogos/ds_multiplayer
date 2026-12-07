@@ -2,7 +2,7 @@
 
 What we are working on, what comes next, and where you can help.
 
-Updated: 2026-11-02
+Updated: 2026-12-07
 
 Dungeon Settlers Modded is made of three repos. Each item below is listed once, in the repo that does the work:
 
@@ -26,6 +26,7 @@ Dungeon Settlers Modded is made of three repos. Each item below is listed once, 
 
 ## Done
 
+- **0.1.32 (2026-12-07, kit v0.1.33).** Synced shared code with Units Laboratory (clean quotes, accents and emoji in Bring Units and PvP), fixed connection memory leaks and chat truncation, and hardened Windows web requests and router discovery.
 - **0.1.31 (2026-11-02, kit v0.1.32).** Your friends' units stay theirs after you play the world alone: the host gets back the claims, lends and reserved units saved with the last session of that world.
 - **0.1.30 (2026-11-02, kit v0.1.31).** The chat's newest line keeps its height and text size when the chat opens and closes. Windows: the game's random rolls that do not use a world's seed start from a random seed again.
 - **0.1.29 (2026-11-02, kit v0.1.30).** The chat's "-" and "+" buttons stay under your mouse when you click them. A right-click drag on the chat or the Players panel moves only the window on top.

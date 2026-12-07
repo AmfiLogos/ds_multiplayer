@@ -4,6 +4,13 @@ What changed in each version, newest first. Downloads: the GitHub releases of th
 
 ## Multiplayer (multiplayer)
 
+### 0.1.32 (2026-12-07)
+
+- Unit and team names with quotes, accents written as codes (like \u00ef) or emoji now show cleanly in Bring Units and PvP too (shared code synced with Units Laboratory).
+- Fixed memory leaks when closing a multiplayer connection and made network status messages safer across threads.
+- Long chat messages with accents or CJK text no longer turn blank if they hit the message length limit.
+- Windows: fixed web requests for hosts with non-ASCII names, and restricted local router discovery (UPnP) to private local-network addresses.
+
 ### 0.1.31 (2026-11-02)
 
 - Your friends' units stay theirs after you play the world alone. Before, any single-player play of a multiplayer world
