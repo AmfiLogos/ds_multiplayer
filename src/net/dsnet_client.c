@@ -54,7 +54,7 @@ struct dsnet_client {
     dsnet_link link;
     uint8_t hello_uid[16];             /* the stable id this client sent in its HELLO (the server stamps it on PLAYER_JOIN) */
     pthread_t th;
-    volatile int running;
+    _Atomic int running;
     pthread_mutex_t mu;
     pthread_cond_t cv;
 
@@ -186,7 +186,7 @@ static void on_frame(dsnet_client *c, const uint8_t *p, uint32_t n) {
             if (c->chat_tail - c->chat_head > 128) c->chat_head = c->chat_tail - 128;   /* full: drop the oldest */
             m->player = p[1]; m->kind = DSNET_CHAT_TEXT; memcpy(m->name, p + 2, 31); m->name[31] = 0; dsi_utf8_fix_end(m->name);
             m->watching = p[1] < DSNET_MAX_PLAYERS && c->sp[p[1]].set;
-            uint32_t tl = n - 34 > DSNET_CHAT_MAX ? DSNET_CHAT_MAX : n - 34; memcpy(m->text, p + 34, tl); m->text[tl] = 0;
+            uint32_t tl = n - 34 > DSNET_CHAT_MAX ? DSNET_CHAT_MAX : n - 34; memcpy(m->text, p + 34, tl); m->text[tl] = 0; dsi_utf8_fix_end(m->text);
             if (p[1] < DSNET_MAX_PLAYERS) c->typing_until[p[1]] = 0;          /* the line arrived: no longer typing */
         }
         break;
@@ -229,6 +229,7 @@ static void on_frame(dsnet_client *c, const uint8_t *p, uint32_t n) {
         break;
     case P_REJECT:
         if (n >= 2) c->rejected = p[1];
+        pthread_mutex_lock(&dsnet_reject_mu);
         dsnet_reject_detail[0] = 0; dsnet_reject_has_host = 0; dsnet_reject_host_rel[0] = 0;
         if (n >= 4 && 4 + (uint32_t)get16(p + 2) <= n) {           /* u16 words, words, [u8 host rule, u16 len, host lines] */
             uint32_t wl = get16(p + 2), o = 4 + wl;
@@ -241,11 +242,18 @@ static void on_frame(dsnet_client *c, const uint8_t *p, uint32_t n) {
                     snprintf(dsnet_reject_host_rel, sizeof dsnet_reject_host_rel, "%.*s", (int)p[r], (const char *)p + r + 1);
             }
         }
+        pthread_mutex_unlock(&dsnet_reject_mu);
         dsnet_logf("client: rejected by server, reason %d", c->rejected);
         pthread_cond_broadcast(&c->cv);
         break;
     case P_WELCOME:
         if (n < 19) return;
+        if (p[1] >= DSNET_MAX_PLAYERS) {
+            dsnet_logf("client: bad player id %u in WELCOME, closing", p[1]);
+            c->link.dead = 1;
+            pthread_cond_broadcast(&c->cv);
+            return;
+        }
         c->player = p[1]; c->is_host = p[2]; c->needs_state = p[3];
         c->timer = get32(p + 4); c->tick_until = c->timer;
         c->received = c->remote_sent = get32(p + 8);
@@ -270,11 +278,18 @@ static void on_frame(dsnet_client *c, const uint8_t *p, uint32_t n) {
         if (14 + (uint32_t)len > n) return;
         if (c->qn == c->qcap) {
             if (c->qh) { memmove(c->q, c->q + c->qh, (c->qn - c->qh) * sizeof *c->q); c->qn -= c->qh; c->qh = 0; }
-            if (c->qn == c->qcap) { c->qcap = c->qcap ? c->qcap * 2 : 256; c->q = realloc(c->q, c->qcap * sizeof *c->q); }
+            if (c->qn == c->qcap) {
+                size_t nc = c->qcap ? c->qcap * 2 : 256;
+                qcmd *nq = realloc(c->q, nc * sizeof *c->q);
+                if (!nq) { dsnet_logf("client %d: out of memory growing command queue", c->player); c->link.dead = 1; return; }
+                c->q = nq; c->qcap = nc;
+            }
         }
+        uint8_t *d = len ? malloc(len) : NULL;
+        if (len && !d) { dsnet_logf("client %d: out of memory for %u-byte command", c->player, len); c->link.dead = 1; return; }
+        if (len) memcpy(d, p + 14, len);
         qcmd *e = &c->q[c->qn++];
-        e->data = len ? malloc(len) : NULL;
-        if (len) memcpy(e->data, p + 14, len);
+        e->data = d;
         e->c = (dsnet_cmd){ p[5], get32(p + 6), p[10], p[11], len, e->data, seq };
         c->received = seq + 1;
         process_timectl(c);
@@ -343,7 +358,7 @@ static void on_frame(dsnet_client *c, const uint8_t *p, uint32_t n) {
             c->rx.buf = NULL;
             return;
         }
-        if (c->rx.kind != BLOB_SAVE) return;
+        if (c->rx.kind != BLOB_SAVE) { free(c->rx.buf); memset(&c->rx, 0, sizeof c->rx); return; }
         /* save arrived: everything from here on is the log after the join point */
         for (size_t i = c->qh; i < c->qn; i++) free(c->q[i].data);
         c->qh = c->qn = 0;
@@ -417,6 +432,7 @@ static void *client_main(void *arg) {
 
 static dsnet_client *client_new(int fd, const char *name, int want_host, int role) {
     dsnet_client *c = calloc(1, sizeof *c);
+    if (!c) { close(fd); return NULL; }
     dsnet_link_init(&c->link, dsnet_fd_transport(fd));
     pthread_mutex_init(&c->mu, NULL);
     pthread_cond_init(&c->cv, NULL);
@@ -442,7 +458,14 @@ static dsnet_client *client_new(int fd, const char *name, int want_host, int rol
     dsnet_link_send(&c->link, b, p - b);
     c->last_rx = dsnet_now_ms();
     c->running = 1;
-    pthread_create(&c->th, NULL, client_main, c);
+    if (pthread_create(&c->th, NULL, client_main, c) != 0) {
+        c->running = 0;
+        dsnet_link_free(&c->link);
+        pthread_mutex_destroy(&c->mu);
+        pthread_cond_destroy(&c->cv);
+        free(c);
+        return NULL;
+    }
     return c;
 }
 
@@ -579,6 +602,7 @@ void dsnet_client_close(dsnet_client *c) {
     for (size_t i = c->qh; i < c->qn; i++) free(c->q[i].data);
     free(c->q); free(c->rx.buf); free(c->pending); free(c->patch_data); free(c->full);
     for (int i = 0; i < c->nreports; i++) free(c->reports[i].data);
+    for (int i = 0; i < c->nmail; i++) free(c->mail[i].data);
     pthread_mutex_destroy(&c->mu); pthread_cond_destroy(&c->cv);
     free(c);
 }
@@ -610,7 +634,13 @@ const char *dsnet_reject_text(int why) {
     case DSNET_REJ_FULL: return TR("the game is full");
     case DSNET_REJ_DUP_ID: return TR("you are already in this game (same Steam account or same copy of the game)");
     case DSNET_REJ_OTHER_WORLD: return TR("the host is playing another world now");
-    case DSNET_REJ_MODSET: return dsnet_reject_detail[0] && !dsi_lang() ? dsnet_reject_detail : TR("your gameplay mods are different from the host's: start the game from the launcher with the host's mods");
+    case DSNET_REJ_MODSET: {
+        static _Thread_local char detail_buf[400];
+        pthread_mutex_lock(&dsnet_reject_mu);
+        snprintf(detail_buf, sizeof detail_buf, "%s", dsnet_reject_detail);
+        pthread_mutex_unlock(&dsnet_reject_mu);
+        return detail_buf[0] && !dsi_lang() ? detail_buf : TR("your gameplay mods are different from the host's: start the game from the launcher with the host's mods");
+    }
     case DSNET_REJ_NO_SPECTATORS: return TR("this world does not allow spectators");
     case DSNET_REJ_SPECTATORS_FULL: return TR("this world already has the most spectators it allows");
     default: return "";
@@ -1557,6 +1587,7 @@ int dsnet_import_owners(dsnet_client *c, const uint8_t *data, size_t len) {
         for (int k = 0; k < cnt; k += per) {
             int m = cnt - k < per ? cnt - k : per;
             uint8_t *b = malloc(3 + m * esz);
+            if (!b) return -1;
             b[0] = kind; put16(b + 1, m); memcpy(b + 3, e + (size_t)k * esz, (size_t)m * esz);
             int rc = dsnet_submit(c, DSNET_OWNERS_LOAD, 0, b, 3 + m * esz);
             free(b);
@@ -1585,7 +1616,9 @@ int dsnet_mail_poll(dsnet_client *c, uint8_t from_uid[16], uint8_t *kind, uint8_
     pthread_mutex_unlock(&c->mu);
     if (from_uid) memcpy(from_uid, m + 16, 16);
     if (kind) *kind = m[32];
-    *len = ml - 33; *data = malloc(*len + 1); memcpy(*data, m + 33, *len); (*data)[*len] = 0;
+    uint8_t *out = malloc((ml - 33) + 1);
+    if (!out) { free(m); *data = NULL; *len = 0; return 0; }
+    *len = ml - 33; *data = out; memcpy(out, m + 33, *len); out[*len] = 0;
     free(m);
     return 1;
 }

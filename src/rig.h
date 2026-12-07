@@ -71,6 +71,7 @@ extern int rig_rv_on;
 uintptr_t rig_rv_slow(uintptr_t ref);
 static inline uintptr_t rv(uintptr_t ref) { return rig_rv_on ? rig_rv_slow(ref) : ref; }
 int rig_rv_load(const char *build, const char *module_dir);
+int rig_rv_missing_count(void);
 const char *rig_rv_ranges_name(void);
 #define F(va, T) ((T)(void *)(ds_base + rv(va)))
 extern Obj mf;                         /* MainFlow instance (from the hook) */
@@ -98,7 +99,8 @@ void unit_combat(Obj u, int *state, Guid *cur, Guid *force, Guid *task_target);
 void rig_world_hash(RState rs, uint64_t h[4], int *nunits, int *npos);
 
 /* rig_det.c: lockstep determinism layer */
-void rig_det_install(void);            /* hooks; called from the GameAssembly add-image callback */
+int  rig_det_install(void);            /* hooks; called from the GameAssembly add-image callback; 0 = ok, -1 = hook failed */
+int  rig_det_ok(void);                 /* 1 = required det hooks installed cleanly */
 int rig_det_frame(void *mainflow);     /* main thread, after rig_frame: runs locked sim cycles; 1 = locked */
 char *rig_det_exec(const char *cmd, const char *line); /* NULL = not a det command */
 void rig_det_status(Buf *b);           /* extra status fields */

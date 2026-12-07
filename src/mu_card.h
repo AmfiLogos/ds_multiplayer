@@ -1,4 +1,3 @@
-/* Copy of ds_custommodes units/mu_card.h at 095d27a, for the multiplayer mod's Bring Units card window (no link to Units Laboratory). */
 /* mu_card - the data of one unit card as the wiki builder's Compact Plus view shows it (owner 2026-10-15: "the avatar,
  * what the NPC looks like, a quick view of the items being worn and the skills in the skill bar, the branches being
  * used, the passive, the inscriptions ... a bit like the Compact Plus view"). Pure C, no game code: the Bring Units

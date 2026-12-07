@@ -34,6 +34,7 @@ char     dsnet_modset[65], dsnet_mod_lines[DSNET_MODLINES_MAX];
 char     dsnet_reject_detail[400];        /* the server's words with the last DSNET_REJ_MODSET */
 int      dsnet_reject_host_rule, dsnet_reject_has_host;
 char     dsnet_reject_host_lines[DSNET_MODLINES_MAX];
+pthread_mutex_t dsnet_reject_mu = PTHREAD_MUTEX_INITIALIZER;
 void dsnet_set_modset(int rule, const char *modset, const char *lines) {
     dsnet_match_rule = rule == DSNET_MATCH_VANILLA;
     snprintf(dsnet_modset, sizeof dsnet_modset, "%s", modset && *modset ? modset : "");
@@ -64,7 +65,13 @@ const char *dsnet_my_release(void) {
     if (!my_rel_set) { rel_clean(my_rel, sizeof my_rel, getenv("DSML_RELEASE")); my_rel_set = 1; }
     return my_rel;
 }
-const char *dsnet_reject_host_release(void) { return dsnet_reject_host_rel; }
+const char *dsnet_reject_host_release(void) {
+    static _Thread_local char rel_buf[16];
+    pthread_mutex_lock(&dsnet_reject_mu);
+    snprintf(rel_buf, sizeof rel_buf, "%s", dsnet_reject_host_rel);
+    pthread_mutex_unlock(&dsnet_reject_mu);
+    return rel_buf;
+}
 /* i18n: dsnet_release_text is for display (main thread: the player's language); the server's refusal words on the wire
    stay English (dsnet_release_text_en, server thread) and the receiver shows its own text (dsnet_reject_text) */
 static int release_text(const char *fmt, const char *host, const char *mine, char *out, size_t n) {
@@ -80,10 +87,14 @@ int dsnet_release_text(const char *host, const char *mine, char *out, size_t n) 
     return release_text(TR("Host has v%s, you have v%s: update and try again."), host, mine, out, n);
 }
 int dsnet_reject_host_mods(int *host_rule, char *lines, size_t n) {
-    if (!dsnet_reject_has_host) return -1;
-    if (host_rule) *host_rule = dsnet_reject_host_rule;
-    if (lines && n) snprintf(lines, n, "%s", dsnet_reject_host_lines);
-    return 0;
+    pthread_mutex_lock(&dsnet_reject_mu);
+    int has = dsnet_reject_has_host;
+    if (has) {
+        if (host_rule) *host_rule = dsnet_reject_host_rule;
+        if (lines && n) snprintf(lines, n, "%s", dsnet_reject_host_lines);
+    }
+    pthread_mutex_unlock(&dsnet_reject_mu);
+    return has ? 0 : -1;
 }
 void dsnet_set_player_uid(const uint8_t uid[16]) {
     dsnet_uid_set = uid != NULL;
@@ -145,6 +156,7 @@ dsnet_transport dsnet_fd_transport(int fd) {
 /* ---- link ---- */
 void dsnet_link_init(dsnet_link *l, dsnet_transport tr) {
     memset(l, 0, sizeof *l);
+    atomic_init(&l->dead, 0);
     l->tr = tr;
     pthread_mutex_init(&l->mu, NULL);
 }

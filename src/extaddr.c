@@ -167,7 +167,9 @@ int extaddr_igd_find(char *ctl, size_t ctl_cap, char *svc, size_t svc_cap) {
     char locs[4][256]; int nl = 0; double dl = now_ms() + 2000;
     while (nl < 4 && wait_fd(s, POLLIN, dl)) {
         char r[1500]; int k = (int)recv(s, r, sizeof r - 1, 0); if (k <= 0) break; r[k] = 0;
-        char u[256]; if (!extaddr_ssdp_location(r, u, sizeof u)) continue;
+        char u[256], host[64]; int port; const char *path; uint32_t ip;
+        if (!extaddr_ssdp_location(r, u, sizeof u)) continue;
+        if (!split_url(u, host, sizeof host, &port, &path) || !ipv4(host, &ip) || !extaddr_is_private(ip)) continue;
         int dup = 0; for (int i = 0; i < nl; i++) dup |= !strcmp(locs[i], u);
         if (!dup) snprintf(locs[nl++], sizeof locs[0], "%s", u);
         if (nl && now_ms() + 1500 < dl) dl = now_ms() + 300;               /* first answer: wait only a little for more */
@@ -175,8 +177,12 @@ int extaddr_igd_find(char *ctl, size_t ctl_cap, char *svc, size_t svc_cap) {
     sk_close(s);
     char *buf = malloc(65536); if (!buf) return 0;
     int found = 0;
-    for (int i = 0; i < nl && !found; i++)
-        found = http_ex(locs[i], NULL, NULL, buf, 65536, 2000) && extaddr_control_url(buf, locs[i], ctl, ctl_cap, svc, svc_cap);
+    for (int i = 0; i < nl && !found; i++) {
+        char chost[64]; int cport; const char *cpath; uint32_t cip;
+        if (http_ex(locs[i], NULL, NULL, buf, 65536, 2000) && extaddr_control_url(buf, locs[i], ctl, ctl_cap, svc, svc_cap) &&
+            split_url(ctl, chost, sizeof chost, &cport, &cpath) && ipv4(chost, &cip) && extaddr_is_private(cip))
+            found = 1;
+    }
     free(buf);
     return found;
 }
@@ -218,7 +224,7 @@ static int web_get(const char *url, char *out, size_t cap) {
     posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, p[1], 1); posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addclose(&fa, p[0]); posix_spawn_file_actions_addclose(&fa, p[1]);
-    char *av[] = { "/usr/bin/curl", "-fsS", "--max-time", "3", "--connect-timeout", "3", "-A", "DungeonSettlersModded", (char *)url, NULL };
+    char *av[] = { "/usr/bin/curl", "-fsS", "--max-time", "3", "--connect-timeout", "3", "-A", "DungeonSettlersModded", "--", (char *)url, NULL };
     pid_t pid; int r = posix_spawn(&pid, av[0], &fa, NULL, av, environ);
     posix_spawn_file_actions_destroy(&fa); close(p[1]);
     size_t got = 0; ssize_t k;

@@ -110,13 +110,20 @@ static void load_ranges(void) {
         }
     }
     if (!f) { rig_log("det: %s missing: no view routing (run rig/tools/gen_ranges.py)", p); return; }
-    int cap = 32768; ranges = malloc(sizeof(Range) * cap);
-    unsigned lo, hi, k; char name[600];
+    int cap = 32768; Range *r = malloc(sizeof(Range) * (size_t)cap);
+    if (!r) { fclose(f); rig_log("det: out of memory loading %s", p); return; }
+    unsigned lo, hi, k; char name[600]; int n = 0;
     while (fscanf(f, "%x %x %u %599s", &lo, &hi, &k, name) == 4) {
-        if (nranges == cap) { cap *= 2; ranges = realloc(ranges, sizeof(Range) * cap); }
-        ranges[nranges++] = (Range){ lo, hi, (uint8_t)k };
+        if (n == cap) {
+            int ncap = cap * 2;
+            Range *nr = realloc(r, sizeof(Range) * (size_t)ncap);
+            if (!nr) { rig_log("det: out of memory growing caller ranges (%d loaded)", n); break; }
+            r = nr; cap = ncap;
+        }
+        r[n++] = (Range){ lo, hi, (uint8_t)k };
     }
     fclose(f);
+    ranges = r; nranges = n;
     rig_log("det: %d caller ranges loaded from %s", nranges, p);
 }
 static int cls(uint32_t rva) {
@@ -447,7 +454,10 @@ static void h_ep(Obj o, void *mi) { if (locked && !in_sim) return; o_ep(o, mi); 
 static void h_tf(Obj o, void *mi) { if (locked && !in_sim) return; o_tf(o, mi); }
 static void h_obs(Obj o, void *mi) { if (locked && !in_sim) return; o_obs(o, mi); }
 
-void rig_det_install(void) {
+static int det_hooks_ok;
+int rig_det_ok(void) { return det_hooks_ok; }
+
+int rig_det_install(void) {
     int bad = 0;
     bad |= rig_hook(0x425B62C, (void *)h_hc_seed, (void **)&o_hc_seed, "System.HashCode.GenerateGlobalSeed");
     bad |= rig_hook(VA_TIME_UPDATE, (void *)h_time, (void **)&o_time, "TimeHandler.Update");
@@ -472,7 +482,8 @@ void rig_det_install(void) {
         hh_hooked = !hb;
         if (hb) rig_log("det: a HashHelpers cctor hook failed: RandomSeed is pinned at det on instead");
     }
-    if (!getenv("DSRIG_DIAG")) { if (bad) rig_log("det: some hooks failed; locked mode is NOT safe"); return; }
+    det_hooks_ok = !bad;
+    if (!getenv("DSRIG_DIAG")) { if (bad) rig_log("det: some hooks failed; locked mode is NOT safe"); return bad ? -1 : 0; }
     /* desync-hunting hooks (DSRIG_DIAG=1 only: they cost 21 of the 80 hook stubs) */
     bad |= rig_hook(0xC83BC4, (void *)h_movething, (void **)&o_movething, "EntityDataContainer.MoveThing");
     bad |= rig_hook(0xC81E10, (void *)h_spawnthing, (void **)&o_spawnthing, "EntityDataContainer.OnSpawnThing");
@@ -494,7 +505,8 @@ void rig_det_install(void) {
     bad |= rig_hook(0xB24DE8, (void *)h_decide_skill, (void **)&o_decide_skill, "DecidePlayerCombatBehaviour.DecideSkill");
     bad |= rig_hook(0x8A7B9C, (void *)h_ctx_convert, (void **)&o_ctx_convert, "ExecutionContext.Convert(entity)");
     bad |= rig_hook(0x8A7D6C, (void *)h_ctx_settarget, (void **)&o_ctx_settarget, "ExecutionContext.SetTarget");
-    if (bad) rig_log("det: some hooks failed; locked mode is NOT safe");
+    if (bad) { det_hooks_ok = 0; rig_log("det: some hooks failed; locked mode is NOT safe"); }
+    return bad ? -1 : 0;
 }
 
 /* ---------------------------------------------------------------- scheduled orders */
@@ -829,9 +841,16 @@ void rig_det_status(Buf *b) {
 #define VA_STATUS_SETVALUE 0xDDD3EC /* StatusComponent.SetValue(StatType, float) (StateStatus: clamps to its range) */
 #define VA_EDC_MOVEUNIT    0xC83AC0 /* EntityDataContainer.MoveUnit(MapType, UnitEntity, Vector2 last, Vector2 current):
                                        position entry + RuntimeMapData.OnMoveUnit (cells, combat spatial data) */
-typedef struct { uint8_t *p; size_t n, cap; } SBuf;
+typedef struct { uint8_t *p; size_t n, cap; int err; } SBuf;
 static void sb_put(SBuf *b, const void *d, size_t n) {
-    if (b->n + n > b->cap) { while (b->n + n > b->cap) b->cap = b->cap ? b->cap * 2 : 32768; b->p = realloc(b->p, b->cap); }
+    if (b->err) return;
+    if (b->n + n > b->cap) {
+        size_t nc = b->cap ? b->cap : 32768;
+        while (b->n + n > nc) nc *= 2;
+        uint8_t *np = realloc(b->p, nc);
+        if (!np) { b->err = 1; return; }
+        b->p = np; b->cap = nc;
+    }
     memcpy(b->p + b->n, d, n); b->n += n;
 }
 static Obj status_comp(Obj u) {
@@ -871,7 +890,7 @@ size_t rig_snap_build(uint8_t **out) {
             cnt++;
         }
     }
-    memcpy(b.p + nu_at, &cnt, 4);
+    if (!b.err) memcpy(b.p + nu_at, &cnt, 4);
     size_t np_at = b.n; cnt = 0; sb_put(&b, &cnt, 4);
     for (int map = 0; map < 2; map++) {
         Obj pd = pos_dict(map); if (!pd) continue;
@@ -884,6 +903,7 @@ size_t rig_snap_build(uint8_t **out) {
             cnt++;
         }
     }
+    if (b.err) { free(b.p); *out = NULL; return 0; }
     memcpy(b.p + np_at, &cnt, 4);
     *out = b.p;
     return b.n;

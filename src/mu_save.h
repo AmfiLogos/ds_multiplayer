@@ -1,4 +1,3 @@
-/* Copy of ds_custommodes units/mu_save.h at 095d27a, for the multiplayer mod's Bring Units card window (no link to Units Laboratory). */
 /* mu_save - the units of a Dungeon Settlers save, as wiki builds (wk_build), for the "From a save" tab of the Bring
  * Units window: mu_card_of() then draws each one as a Compact Plus card. Pure C (fe_json + the wiki tables), no game.
  *
@@ -32,6 +31,27 @@ typedef struct mu_save_extra {
 } mu_save_extra;
 int  mu_save_build_ex(const char *save_path, const char *guid, wk_build *out, mu_save_extra *x, char *err, size_t errn);
 
+/* Test Fights' World units (owner 2026-10-25: units straight from a save bring "the items they carry" and, on request,
+ * "their affecters ... as is"): what the unit carries beside its build. bag = its backpack (component Type 5), one entry per
+ * filled slot: {"slot": i, "key": K, "amount": n, "fixed": AutoFixed, "autofix": ItemAutoFixable (when the save has it),
+ * "comps": the item entity's components, as the save holds them}. aff = its AffecterHolders as the save holds them.
+ * bag / aff may be NULL (not wanted); the caller jfree's what it gets. 0 ok, -1 + err. The save is only read. */
+struct jv;
+int  mu_save_unit_carry(const char *save_path, const char *guid, struct jv **bag, struct jv **aff, char *err, size_t errn);
+
+/* Test Fights' World units: the unit's BehaviourOption flags (component Type 1 Option: 1 Auto Skill, 2 Hold Position, ...;
+ * 0 when missing) and its per-skill auto-use (Type 8 AutoUse {skill key: bool}; an empty object when missing), as the save
+ * holds them. opt / autouse may be NULL; the caller jfree's *autouse. 0 ok, -1 + err. The save is only read. */
+int  mu_save_unit_auto(const char *save_path, const char *guid, int *opt, struct jv **autouse, char *err, size_t errn);
+
+/* the clan's units in the order of the game's own unit portrait bar (Test Fights' "Pick 1-4"): the units of the map the
+ * world is on, in its PlayerGuidList order, then the other maps' units. out[i] = guid. The count, or -1 + err. */
+int  mu_save_bar_order(const char *save_path, char (*out)[40], int max, char *err, size_t errn);
+
 /* The save files of a folder, newest first (the fe_game.c fe_list_saves name filter: *.json, not mp_sync*, MPFE_*,
  * *SaveHeaderCache*). out[i] = full path. No file is parsed here. Returns the count (0 when the folder is missing). */
 int  mu_save_files(const char *dir, char (*out)[1024], int max);
+
+/* E3: a builder unit (Units Laboratory My Units / Unit Builder, pb_entry) carries its folded conditional passives in its
+ * permanent stats; pvp_game.c then skips that skill's live grant (no double bonus). 1 = folded (stat = its stat name). */
+int  mu_folded_skill(const char *key, char *stat, size_t n);

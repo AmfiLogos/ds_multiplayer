@@ -1,4 +1,3 @@
-// Copy of ds_custommodes units/mu_look.c at 095d27a, for the multiplayer mod's Bring Units card window (no link to Units Laboratory).
 // mu_look.c - a unit's avatar and in-game sprite, drawn by the game (mu_look.h).
 // The sprite is the game's own: a hidden, inactive copy of the race's UnitVisual (from the unit prefab the game spawns
 // settlers with), given the portrait's profile row and the worn items, then UnitVisual.PaintAll composes the parts into

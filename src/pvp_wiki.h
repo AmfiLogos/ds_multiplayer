@@ -1,4 +1,3 @@
-/* Copy of ds_custommodes units/pvp_wiki.h at 095d27a, for the multiplayer mod's Bring Units card window (no link to Units Laboratory). */
 /* pvp_wiki - the DS wiki builder's team share link, decoded in C (M3b). Pure C + zlib, no game code.
  * Wire format: ~/dungeonsettlersdb/site/builder/builder.js dsbEncBuild / _decodeBlob (v1 = base64url of the raw LEB128
  * blob, v2 = base64url of the deflate-raw compressed blob; blob = ver, fp hi, fp lo, unit count, units).
@@ -56,3 +55,5 @@ int wk_code_fp(const char *code);
 int wk_fp(void);
 struct jv;
 int wk_from_json(const struct jv *build, wk_build *out, char *err, size_t errn);
+/* b->name from a UTF-8 text by the build-name rule (trim, 48 bytes, no quote / backslash / control). 1 = set, 0 = empty */
+int wk_name_set(wk_build *b, const char *utf8);

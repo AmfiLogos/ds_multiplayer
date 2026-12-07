@@ -2,6 +2,7 @@
 #pragma once
 #include "dsnet.h"
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -75,7 +76,7 @@ typedef struct dsnet_link {
     uint8_t *out; size_t out_off, out_len, out_cap;
     uint8_t *in;  size_t in_off, in_len, in_cap;   /* net thread only; at most DSNET_IN_MAX unread */
     double out_stall;                  /* when the queued output last stopped moving (0 = moving or empty) */
-    int dead;
+    _Atomic int dead;
 } dsnet_link;
 void dsnet_link_init(dsnet_link *l, dsnet_transport tr);
 void dsnet_link_free(dsnet_link *l);
@@ -128,5 +129,6 @@ int dsnet_release_text_en(const char *host, const char *mine, char *out, size_t 
 extern int      dsnet_reject_host_rule, dsnet_reject_has_host;
 extern char     dsnet_reject_host_lines[DSNET_MODLINES_MAX];
 extern char     dsnet_reject_host_rel[16];
+extern pthread_mutex_t dsnet_reject_mu;
 #define DSNET_RELEASE_MAX 15
 void   dsnet_logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

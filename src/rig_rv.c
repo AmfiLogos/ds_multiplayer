@@ -8,6 +8,8 @@
 // logged once per address and returned unchanged. tools/rv_gate.py (in the builds) keeps every source address on rv().
 // Tests: DSRIG_RV_TABLE=<file> loads that table on any version (with an identity table: every lookup is checked).
 #include "rig.h"
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,7 +18,11 @@ int rig_rv_on;
 static char game_build[32];                                       /* a non-reference version with its table */
 typedef struct { uint64_t ref, cur; } RvEnt;
 static RvEnt *tab; static int ntab;
+static pthread_mutex_t miss_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t missed[64]; static int nmissed;              /* addresses logged as missing (once each) */
+static _Atomic int rig_rv_missing_cnt;
+
+int rig_rv_missing_count(void) { return atomic_load_explicit(&rig_rv_missing_cnt, memory_order_acquire); }
 
 static int cmp_ent(const void *a, const void *b) {
     uint64_t x = ((const RvEnt *)a)->ref, y = ((const RvEnt *)b)->ref;
@@ -30,13 +36,17 @@ uintptr_t rig_rv_slow(uintptr_t ref) {
         if (tab[mid].ref == ref) return (uintptr_t)tab[mid].cur;
         if (tab[mid].ref < ref) lo = mid + 1; else hi = mid - 1;
     }
-    int seen = 0, n = __atomic_load_n(&nmissed, __ATOMIC_ACQUIRE);           /* any thread: the log line is all it does */
-    for (int i = 0; i < n && i < 64; i++) seen |= missed[i] == ref;
-    int k = seen ? 64 : __atomic_fetch_add(&nmissed, 1, __ATOMIC_ACQ_REL);
-    if (k < 64) {
-        missed[k] = ref;
-        rig_log("rv: address %#lx is not in the address table of this game version (used unchanged)", (unsigned long)ref);
+    pthread_mutex_lock(&miss_mu);
+    int seen = 0;
+    for (int i = 0; i < nmissed && i < 64; i++) if (missed[i] == ref) { seen = 1; break; }
+    if (!seen) {
+        if (nmissed < 64) missed[nmissed] = ref;
+        nmissed++;
+        atomic_fetch_add_explicit(&rig_rv_missing_cnt, 1, memory_order_acq_rel);
+        rig_log("rv: address %#lx is not in the address table of this game version (used unchanged; total missing: %d)",
+                (unsigned long)ref, nmissed);
     }
+    pthread_mutex_unlock(&miss_mu);
     return ref;
 }
 

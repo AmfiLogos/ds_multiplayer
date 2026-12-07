@@ -303,11 +303,12 @@ static long st_read(void *t, void *buf, size_t n) {
             s->qn = r;
         }
         void *m = s->q[s->qi];
-        const uint8_t *data; int32_t size;
+        const uint8_t *data = NULL; int32_t size = 0;
         memcpy(&data, m, sizeof data); memcpy(&size, (uint8_t *)m + 8, 4);   /* m_pData, m_cbSize */
+        if (!data || size <= 0 || s->qoff >= (uint32_t)size) { S.MsgRelease(m); s->qi++; s->qoff = 0; continue; }
         size_t k = (size_t)size - s->qoff; if (k > n - got) k = n - got;
         memcpy((uint8_t *)buf + got, data + s->qoff, k);
-        got += k; s->qoff += k;
+        got += k; s->qoff += (uint32_t)k;
         if (s->qoff >= (uint32_t)size) { S.MsgRelease(m); s->qi++; s->qoff = 0; }
     }
     if (got) return (long)got;

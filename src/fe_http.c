@@ -53,9 +53,11 @@ void feh_free(feh_resp *r) { if (r) { free(r->body); memset(r, 0, sizeof *r); } 
 static int net_get(const char *url, int timeout_ms, size_t max_bytes, feh_resp *r, char *err, size_t errn) {
     const char *h = url + 8, *p = strchr(h, '/'); if (!p) p = h + strlen(h);
     wchar_t host[256], path[4096];
-    int hl = (int)(p - h); if (hl > 255) hl = 255;
-    MultiByteToWideChar(CP_UTF8, 0, h, hl, host, 255); host[hl] = 0;
-    if (!MultiByteToWideChar(CP_UTF8, 0, *p ? p : "/", -1, path, 4095)) { snprintf(err, errn, "%s", TR("bad url")); return -1; }
+    int hl = (int)(p - h);
+    int wn = hl > 0 ? MultiByteToWideChar(CP_UTF8, 0, h, hl, host, 255) : 0;
+    if (wn <= 0 || wn >= 256) { snprintf(err, errn, "%s", TR("bad url")); return -1; }
+    host[wn] = 0;
+    if (!MultiByteToWideChar(CP_UTF8, 0, *p ? p : "/", -1, path, 4096)) { snprintf(err, errn, "%s", TR("bad url")); return -1; }
     int rc = -1; HINTERNET s = NULL, c = NULL, q = NULL;
     sink b = { 0 }; b.max = max_bytes;
     s = WinHttpOpen(L"DungeonSettlersMod/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);

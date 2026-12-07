@@ -43,7 +43,7 @@ struct dsnet_server {
     int listen_fd, wake[2];
     uint16_t port;
     pthread_t th;
-    volatile int running;
+    _Atomic int running;
     pthread_mutex_t mu;                      /* guards pending locals and stats */
     int pending_local[8], npending;
     dsnet_server_stats stats;
@@ -96,20 +96,26 @@ static void log_trim(dsnet_server *s) {
     s->log_base = floor;
     dsnet_logf("server: command log: %u old entries dropped, %u kept (%zu bytes)", drop, keep, s->log_bytes);
 }
-static void log_append(dsnet_server *s, const uint8_t *b, uint32_t n) {
+static int log_append(dsnet_server *s, const uint8_t *b, uint32_t n) {
     log_trim(s);
     if (s->log_n - s->log_base == s->log_cap_n) {
-        s->log_cap_n = s->log_cap_n ? s->log_cap_n * 2 : 1024;
-        s->log_off = realloc(s->log_off, s->log_cap_n * sizeof *s->log_off);
+        uint32_t nc = s->log_cap_n ? s->log_cap_n * 2 : 1024;
+        size_t *no = realloc(s->log_off, nc * sizeof *s->log_off);
+        if (!no) { dsnet_logf("server: out of memory growing command log index"); return -1; }
+        s->log_off = no; s->log_cap_n = nc;
     }
     if (s->log_bytes + n + 4 > s->log_cap) {
-        while (s->log_bytes + n + 4 > s->log_cap) s->log_cap = s->log_cap ? s->log_cap * 2 : 65536;
-        s->log = realloc(s->log, s->log_cap);
+        size_t nc = s->log_cap ? s->log_cap : 65536;
+        while (s->log_bytes + n + 4 > nc) nc *= 2;
+        uint8_t *nl = realloc(s->log, nc);
+        if (!nl) { dsnet_logf("server: out of memory growing command log"); return -1; }
+        s->log = nl; s->log_cap = nc;
     }
     s->log_off[s->log_n++ - s->log_base] = s->log_bytes;
     put32(s->log + s->log_bytes, n);
     memcpy(s->log + s->log_bytes + 4, b, n);
     s->log_bytes += n + 4;
+    return 0;
 }
 static void send_log_from(dsnet_server *s, sconn *c, uint32_t seq) {
     if (seq < s->log_base) { dsnet_logf("server: BUG: log wanted from seq %u, dropped before %u", seq, s->log_base); seq = s->log_base; }
@@ -127,7 +133,7 @@ static void issue(dsnet_server *s, uint8_t type, uint8_t player, uint8_t scope, 
     p = put8(p, player); p = put8(p, scope); p = put16(p, len);
     if (len) memcpy(p, pl, len);
     p += len;
-    log_append(s, b, p - b);
+    if (log_append(s, b, p - b)) return;
     send_all_live(s, b, p - b, -1);
 }
 
@@ -378,7 +384,7 @@ static void on_hello(dsnet_server *s, sconn *c, const uint8_t *p, uint32_t n) {
     if (spect && !s->cfg.allow_spectators) rej = DSNET_REJ_NO_SPECTATORS;
     else if (spect && spectator_count(s) >= s->cfg.max_spectators) rej = DSNET_REJ_SPECTATORS_FULL;
     if (rej) {                                     /* u8 reason, u16 words, words, [MODSET: u8 host rule, u16 len, host lines] */
-        static uint8_t r[32 + sizeof mwhy + DSNET_MODLINES_MAX]; size_t wl = strlen(mwhy), k = 0;
+        uint8_t r[32 + sizeof mwhy + DSNET_MODLINES_MAX]; size_t wl = strlen(mwhy), k = 0;
         r[k++] = P_REJECT; r[k++] = (uint8_t)rej; put16(r + k, (uint16_t)wl); k += 2; memcpy(r + k, mwhy, wl); k += wl;
         const sconn *h = host_conn(s);
         if (rej == DSNET_REJ_MODSET && h) { size_t hl = strlen(h->lines); r[k++] = (uint8_t)h->rule; put16(r + k, (uint16_t)hl); k += 2; memcpy(r + k, h->lines, hl); k += hl;
@@ -562,9 +568,11 @@ static void on_frame(dsnet_server *s, sconn *c, const uint8_t *p, uint32_t n) {
     case P_CHAT: {                             /* relay: from, the sender's name, the text (cut to the limit) */
         if (n < 2) return;
         uint32_t tl = n - 1 > DSNET_CHAT_MAX ? DSNET_CHAT_MAX : n - 1;
-        uint8_t b[2 + 32 + DSNET_CHAT_MAX];
+        uint8_t b[2 + 32 + DSNET_CHAT_MAX + 1];
         b[0] = P_CHAT; b[1] = (uint8_t)c->id; memset(b + 2, 0, 32); memcpy(b + 2, c->name, utf8_len31(c->name));
-        memcpy(b + 34, p + 1, tl);
+        memcpy(b + 34, p + 1, tl); b[34 + tl] = 0;
+        dsi_utf8_fix_end((char *)(b + 34));
+        tl = (uint32_t)strlen((char *)(b + 34));
         for (int i = 0; i < MAX_CONNS; i++) if (s->conn[i] && s->conn[i]->id >= 0 && !s->conn[i]->closing) dsnet_link_send(&s->conn[i]->link, b, 34 + tl);
         break;
     }
@@ -706,6 +714,7 @@ static void on_frame(dsnet_server *s, sconn *c, const uint8_t *p, uint32_t n) {
 static void add_conn(dsnet_server *s, int fd, int local) {
     for (int i = 0; i < MAX_CONNS; i++) if (!s->conn[i]) {
         sconn *c = calloc(1, sizeof *c);
+        if (!c) { close(fd); return; }
         dsnet_link_init(&c->link, dsnet_fd_transport(fd));
         c->local = local; c->id = -1; c->last_rx = c->born = dsnet_now_ms();
         if (!local) { struct sockaddr_in a; socklen_t al = sizeof a; memset(&a, 0, sizeof a);
@@ -919,6 +928,7 @@ dsnet_cfg dsnet_cfg_defaults(void) { return (dsnet_cfg){ .allow_speedup = 1, .al
 
 dsnet_server *dsnet_server_start(const dsnet_cfg *cfg) {
     dsnet_server *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
     s->cfg = cfg ? *cfg : dsnet_cfg_defaults();
     if (s->cfg.gear_mode < 0 || s->cfg.gear_mode > DSNET_GEAR_OWN_STORAGE) s->cfg.gear_mode = DSNET_GEAR_SHARED_OWN;
     if (!s->cfg.allow_pause || s->cfg.pause_mode < 0 || s->cfg.pause_mode > DSNET_PAUSE_ALL_VOTE) s->cfg.pause_mode = DSNET_PAUSE_NONE;
@@ -942,20 +952,32 @@ dsnet_server *dsnet_server_start(const dsnet_cfg *cfg) {
     pthread_mutex_init(&s->mu, NULL);
 
     s->listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (s->listen_fd < 0) {
+        dsnet_logf("server: socket() failed");
+        pthread_mutex_destroy(&s->mu); free(s); return NULL;
+    }
     int one = 1; setsockopt(s->listen_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(s->cfg.port) };
     a.sin_addr.s_addr = s->cfg.bind_addr ? inet_addr(s->cfg.bind_addr) : INADDR_ANY;
     if (bind(s->listen_fd, (struct sockaddr *)&a, sizeof a) || listen(s->listen_fd, 16)) {
         dsnet_logf("server: bind/listen on port %u failed", s->cfg.port);
-        close(s->listen_fd); free(s); return NULL;
+        close(s->listen_fd); pthread_mutex_destroy(&s->mu); free(s); return NULL;
     }
     socklen_t al = sizeof a; getsockname(s->listen_fd, (struct sockaddr *)&a, &al);
     s->port = ntohs(a.sin_port);
-    pipe(s->wake);
+    if (pipe(s->wake) != 0) {
+        dsnet_logf("server: pipe() failed");
+        close(s->listen_fd); pthread_mutex_destroy(&s->mu); free(s); return NULL;
+    }
     for (int i = 0; i < 2; i++) fcntl(s->wake[i], F_SETFL, O_NONBLOCK);
     fcntl(s->listen_fd, F_SETFL, O_NONBLOCK);
     s->running = 1;
-    pthread_create(&s->th, NULL, server_main, s);
+    if (pthread_create(&s->th, NULL, server_main, s) != 0) {
+        dsnet_logf("server: pthread_create() failed");
+        s->running = 0;
+        close(s->listen_fd); close(s->wake[0]); close(s->wake[1]);
+        pthread_mutex_destroy(&s->mu); free(s); return NULL;
+    }
     dsnet_logf("server: listening on port %u", s->port);
     return s;
 }

@@ -1,4 +1,3 @@
-/* Copy of ds_custommodes units/mu_card.c at 095d27a, for the multiplayer mod's Bring Units card window (no link to Units Laboratory). */
 /* mu_card - the Compact Plus card data (see mu_card.h). Pure C. */
 #include "mu_card.h"
 #include "pvp_wiki_tables.h"

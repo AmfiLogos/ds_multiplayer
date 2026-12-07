@@ -1,4 +1,3 @@
-// Copy of ds_custommodes home/cm_il.h at 095d27a, for the multiplayer mod's Bring Units card window (no link to Units Laboratory).
 // cm_il.h - il2cpp by NAME for Custom Modes' solo windows (home, My Units, Bring Units): classes, methods by parameter
 // types, fields, strings, gc handles, a few Unity / UGUI / TMP calls the dsl_ui kit does not offer. Everything goes
 // through the loader host (find_class, method_address, il2cpp_fn), so the same code runs on Mac and Windows.
@@ -28,6 +27,14 @@ void cm_il_hset(uintptr_t *h, Obj o);
 /* Unity */
 bool cm_alive(Obj o);                                    /* UnityEngine.Object alive (op_Implicit) */
 Obj  cm_find(void *klass, bool inactive);                /* Object.FindObjectOfType(Type, bool) */
+/* a game object kept between frames (the template for "find the game's view" in a frame or a tick; never a scene search
+   per frame: frame-time audit 2026-10-26). A kit with the view lookup (kit 0.1.29 dsl_view_find, lane fpsscan) answers
+   it: flags DSL_VIEW_* (INACTIVE, TITLE, WORLD, NOW). An older kit: our own path, a weak GC handle (never a raw pointer
+   across frames) checked alive (its m_CachedPtr), else searched again (cm_find) at most once a second; TITLE / WORLD are
+   then the caller's job (gate by the scene first). With active: only an object active in its hierarchy (an older kit
+   searches active ones only then). A zeroed cm_keep is empty. Never keep the result past the frame: ask again. */
+typedef struct { uintptr_t h; float next; } cm_keep;
+Obj  cm_kept(cm_keep *k, void *klass, int flags, bool active);
 Obj  cm_go(Obj comp);
 Obj  cm_tr(Obj comp);
 Obj  cm_comp(Obj comp_or_go, void *klass);               /* GetComponent(Type) on the object's GameObject */

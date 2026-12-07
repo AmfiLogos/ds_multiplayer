@@ -1,4 +1,3 @@
-// Copy of ds_custommodes units/mu_look.h at 095d27a, for the multiplayer mod's Bring Units card window (no link to Units Laboratory).
 // mu_look.h - a unit's two looks, drawn by the game (shared by the Unit Builder, My Units and the Wiki Build Gallery):
 //   the avatar: its portrait picture (UnitVisualDatabase portrait sprite, as on the game's unit cards);
 //   the sprite: the whole in-game character, race body + hair + face + worn gear, made by the game's own compositor

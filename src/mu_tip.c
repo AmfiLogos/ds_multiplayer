@@ -1,4 +1,3 @@
-// Copy of ds_custommodes units/mu_tip.c at 095d27a, for the multiplayer mod's Bring Units card window (no link to Units Laboratory).
 // mu_tip.c - the game's own hover card on My Units / Bring Units icons (owner 2026-10-17: "hovering an item / skill /
 // rune icon must show the game's own full hover card ... not just a plain name box"). The card is the game's TooltipUI
 // (Refactor.UI, a StaticUI on the title and in the world) showing its own Tooltip_Item / Tooltip_Skill / Tooltip_Affecter

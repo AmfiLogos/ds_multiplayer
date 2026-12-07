@@ -1,4 +1,3 @@
-/* Copy of ds_custommodes units/mu_save.c at 095d27a, for the multiplayer mod's Bring Units card window (no link to Units Laboratory). */
 /* mu_save - the units of a save as wiki builds (see mu_save.h). Pure C: fe_json + the wiki tables, no game code.
  * The save -> build mapping is the wiki builder's own save import, line for line where it can be
  * (~/dungeonsettlersdb/site/builder/builder.js: dsbExtractUnit, dsbSaveUnitToBuild, dsbItemRolls, dsbResolvePortrait).
@@ -15,12 +14,33 @@
 #define MU_MTIME_NS(st) ((long long)(st).st_mtimespec.tv_sec * 1000000000LL + (st).st_mtimespec.tv_nsec)
 #endif
 #include "mu_save.h"
+#if __has_include("mp_worldsave.h")
 #include "mp_worldsave.h"
+#else
+#include <ctype.h>
+#include <string.h>
+static inline int mp_world_save_name(const char *f) {
+    static const char *const tmp[] = { "mp_sync", "mp_fullcheck", "mp_hub", "MPFE_", "MPHub_", "MPPvP_" };
+    for (size_t i = 0; i < sizeof tmp / sizeof *tmp; i++) if (!strncmp(f, tmp[i], strlen(tmp[i]))) return 1;
+    static const char *const pre[] = { "fe5ea00", "fe5eb", "b45e0" };
+    for (const char *p = strchr(f, '_'); p; p = strchr(p + 1, '_')) {
+        size_t k = 0; while (k < 32 && isxdigit((unsigned char)p[1 + k])) k++;
+        if (k != 32 || isxdigit((unsigned char)p[33])) continue;
+        for (size_t i = 0; i < sizeof pre / sizeof *pre; i++) if (!strncasecmp(p + 1, pre[i], strlen(pre[i]))) return 1;
+    }
+    return 0;
+}
+#endif
 #include "pvp_wiki_tables.h"
 #include "pvp_unit_tables.h"
 #include "mu_card_tables.h"
+#if __has_include("fe/fe_json.h")
+#include "fe/fe_json.h"
+#include "fe/fe_save.h"
+#else
 #include "fe_json.h"
 #include "fe_save.h"
+#endif
 #include <dirent.h>
 #include <math.h>
 #ifdef _WIN32
@@ -34,7 +54,11 @@ static pthread_mutex_t lock_ = PTHREAD_MUTEX_INITIALIZER;
 #define LOCK() pthread_mutex_lock(&lock_)
 #define UNLOCK() pthread_mutex_unlock(&lock_)
 #endif
+#if __has_include("i18n/ds_i18n.h")
+#include "i18n/ds_i18n.h"
+#else
 #include "ds_i18n.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -379,6 +403,90 @@ done:
 }
 int mu_save_build(const char *save_path, const char *guid, wk_build *out, char *err, size_t errn) {
     return mu_save_build_ex(save_path, guid, out, NULL, err, errn);
+}
+
+/* Test Fights' World units: what a clan unit carries beside its build (see mu_save.h). The bag's item entities are copied
+   whole (their components as the save holds them: durability, rolls, their own holders). */
+/* the components of clan unit `guid` (NULL + err when it is not one); under LOCK */
+static const jv *clan_comps(const jv *s, const char *guid, char *err, size_t errn) {
+    const jv *comps = NULL, *gs[512]; int ng = clan_guids(s, gs, 512);
+    for (int i = 0; i < ng && !comps; i++)
+        if (guid && strlen(guid) == gs[i]->n && !memcmp(guid, gs[i]->s, gs[i]->n)) comps = jget(jpath(s, "EntityComponentSaveData.EntityComponents"), guid);
+    if (!comps) snprintf(err, errn, "%s", TR("This unit is not one of your clan's units in this save."));
+    return comps;
+}
+int mu_save_unit_carry(const char *save_path, const char *guid, jv **bag, jv **aff, char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (bag) *bag = NULL;
+    if (aff) *aff = NULL;
+    LOCK();
+    const jv *s = save_of(save_path, err, errn), *comps = s ? clan_comps(s, guid, err, errn) : NULL;
+    if (!comps) { UNLOCK(); return -1; }
+    const jv *ec = jpath(s, "EntityComponentSaveData.EntityComponents"), *ics = jpath(s, "EntityContainerSaveData.ItemContainerSaveData");
+    if (bag) {
+        jv *out = jarr(); const jv *sl = jget(fe_comp(comps, 5), "ItemSlots");          /* Type 5: the unit's backpack */
+        for (size_t i = 0; sl && sl->t == JN_ARR && i < sl->cnt; i++) {
+            const jv *k = jget(sl->v[i], "Key"), *g = jget(sl->v[i], "Guid"), *am = jget(sl->v[i], "Amount");
+            if (!k || k->t != JN_STR || !k->n || zero_guid(g)) continue;
+            char ig[64]; snprintf(ig, sizeof ig, "%.*s", (int)(g->n < 63 ? g->n : 63), g->s);
+            jv *e = jobj();
+            jset(e, "slot", jnum_i((long long)i)); jset(e, "key", jcopy(k));
+            jset(e, "amount", am && am->t == JN_NUM ? jcopy(am) : jnum_i(1));
+            jset(e, "fixed", jbool(jtruthy(jget(sl->v[i], "AutoFixed"))));
+            for (size_t c = 0; ics && ics->t == JN_OBJ && c < ics->cnt; c++) {       /* ItemContainerSaveData.<side>.ItemAutoFixable */
+                const jv *af = jget(jget(ics->v[c], "ItemAutoFixable"), ig);
+                if (af) { jset(e, "autofix", jbool(jtruthy(af))); break; }
+            }
+            const jv *ent = jget(ec, ig);
+            if (ent) jset(e, "comps", jcopy(ent));
+            jpush(out, e);
+        }
+        *bag = out;
+    }
+    if (aff) { const jv *h = jget(fe_comp(comps, 3), "AffecterHolders"); *aff = h && h->t == JN_ARR ? jcopy(h) : jarr(); }
+    UNLOCK();
+    return 0;
+}
+
+/* Test Fights' World units (owner 2026-10-25: Auto Skill came on "despite not turning it on"): the unit's own behaviour
+   switches and per-skill auto-use as the save holds them (see mu_save.h). */
+int mu_save_unit_auto(const char *save_path, const char *guid, int *opt, jv **autouse, char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (opt) *opt = 0;
+    if (autouse) *autouse = NULL;
+    LOCK();
+    const jv *s = save_of(save_path, err, errn), *comps = s ? clan_comps(s, guid, err, errn) : NULL;
+    if (!comps) { UNLOCK(); return -1; }
+    const jv *o = jget(fe_comp(comps, 1), "Option"), *au = jget(fe_comp(comps, 8), "AutoUse");   /* Type 1 EntityInfo, Type 8 Skill */
+    if (opt) *opt = o && o->t == JN_NUM ? (int)jnumv(o) : 0;
+    if (autouse) *autouse = au && au->t == JN_OBJ ? jcopy(au) : jobj();
+    UNLOCK();
+    return 0;
+}
+
+/* the game's portrait bar lists the units of the map the world is on, in that map's PlayerGuidList order (read in the
+   game 2026-10-25 on three saves: tf_test_bar). The map is CampaignSaveHeader.CurrentMap, enum MapType (Base 0,
+   Dungeon 1), whose names are the keys of UnitContainerSaveData. The other maps' units follow, in container order. */
+int mu_save_bar_order(const char *save_path, char (*out)[40], int max, char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    LOCK();
+    const jv *s = save_of(save_path, err, errn);
+    if (!s) { UNLOCK(); return -1; }
+    const jv *gs[512]; int ng = clan_guids(s, gs, 512), n = 0;
+    const jv *u = jpath(s, "EntityContainerSaveData.UnitContainerSaveData"), *cm = jpath(s, "CampaignSaveHeader.CurrentMap");
+    static const char *const map_names[] = { "Base", "Dungeon" };       /* MapType 0, 1 (dump 25846389) */
+    int mt = cm && cm->t == JN_NUM ? (int)jnumv(cm) : -1;
+    const jv *cur = mt >= 0 && mt < 2 ? jget(u, map_names[mt]) : NULL;
+    for (int pass = 0; pass < 2; pass++)                               /* 0: the current map's list, 1: every clan unit left */
+        for (int i = 0; i < ng && n < max; i++) {
+            int on_cur = 0; const jv *pl = jget(cur, "PlayerGuidList");
+            for (size_t j = 0; !pass && pl && pl->t == JN_ARR && j < pl->cnt && !on_cur; j++) on_cur = pl->v[j]->n == gs[i]->n && !memcmp(pl->v[j]->s, gs[i]->s, gs[i]->n);
+            if (pass == 0 && !on_cur) continue;
+            int dup = 0; for (int k = 0; k < n && !dup; k++) dup = strlen(out[k]) == gs[i]->n && !memcmp(out[k], gs[i]->s, gs[i]->n);
+            if (!dup) snprintf(out[n++], 40, "%.*s", (int)gs[i]->n, gs[i]->s);
+        }
+    UNLOCK();
+    return n;
 }
 
 /* fe_game.c fe_list_saves: the name filter and the newest-first order (no header parse here) */
