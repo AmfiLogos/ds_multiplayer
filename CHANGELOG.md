@@ -4,6 +4,15 @@ What changed in each version, newest first. Downloads: the GitHub releases of th
 
 ## Multiplayer (multiplayer)
 
+### 0.1.33 (2026-12-11)
+
+- Mac: added full support for the Update 4 Beta game build (0.4.38, build 27316807) in the same build that keeps supporting
+  0.4.29 (build 25846389). Both builds run from one multiplayer library, and players on different game builds are kept
+  apart cleanly with a version mismatch message.
+- Mac: updated deterministic lockstep, order capture and replay, map transitions, host-only saves, tooltips, popups,
+  Foreign Expedition Hub maps (with all 36 researches unlocked), and cross-platform math redirection for Update 4 Beta.
+- Updated shared Bring Units and PvP unit/skill tables for Update 4 Beta (synced with Units Laboratory).
+
 ### 0.1.32 (2026-12-07)
 
 - Unit and team names with quotes, accents written as codes (like \u00ef) or emoji now show cleanly in Bring Units and PvP too (shared code synced with Units Laboratory).
