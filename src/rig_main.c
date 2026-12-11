@@ -40,18 +40,64 @@ void rig_log(const char *fmt, ...) {
     pthread_mutex_unlock(&loglock);
 }
 
-static void uuid_of(const struct mach_header_64 *h, char *out, size_t n) {
-    out[0] = 0;
+/* Known Mac arm64 GameAssembly builds (LC_UUID; patching/re-signing preserves it).
+   Reference build 25846389 keeps its exact cave/slot defaults; newer builds use image_end from
+   Mach-O segments (or optional named rows cave_lo/cave_hi/slot_lo/slot_hi/image_end in rva/<build>_mac.tsv). */
+static const RigBuildDesc RIG_BUILDS[] = {
+    { RIG_BUILD, RIG_GA_UUID, RIG_CAVE_LO, RIG_CAVE_HI, RIG_SLOT_LO, RIG_SLOT_HI, 0 },
+    /* Add additional Mac builds here: { "<build>", "<arm64 LC_UUID>", 0, 0, 0, 0, 0 }, */
+};
+
+static void parse_ga_macho(const struct mach_header_64 *h, char *uuid, size_t n, uint64_t *image_end, uint64_t *text_lo) {
+    uuid[0] = 0;
+    uint64_t end = 0, tlo = UINT64_MAX;
     const uint8_t *p = (const uint8_t*)(h + 1);
     for (uint32_t i = 0; i < h->ncmds; i++) {
         const struct load_command *lc = (const void*)p;
         if (lc->cmd == LC_UUID) {
             const uint8_t *u = ((const struct uuid_command*)lc)->uuid;
-            snprintf(out, n, "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+            snprintf(uuid, n, "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
                      u[0],u[1],u[2],u[3],u[4],u[5],u[6],u[7],u[8],u[9],u[10],u[11],u[12],u[13],u[14],u[15]);
+        } else if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *s = (const void*)lc;
+            if (strcmp(s->segname, "__PAGEZERO") && s->vmaddr + s->vmsize > end) end = s->vmaddr + s->vmsize;
+            if (!strcmp(s->segname, "__TEXT")) {
+                const struct section_64 *sec = (const void*)(s + 1);
+                for (uint32_t k = 0; k < s->nsects; k++)
+                    if (sec[k].size && (sec[k].flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS)) && sec[k].addr < tlo)
+                        tlo = sec[k].addr;
+            }
         }
         p += lc->cmdsize;
     }
+    if (image_end) *image_end = end;
+    if (text_lo) *text_lo = (tlo == UINT64_MAX) ? 0 : tlo;
+}
+
+static const RigBuildDesc *find_build(const char *uuid) {
+    for (size_t i = 0; i < sizeof RIG_BUILDS / sizeof RIG_BUILDS[0]; i++)
+        if (!strcasecmp(uuid, RIG_BUILDS[i].ga_uuid)) return &RIG_BUILDS[i];
+    return NULL;
+}
+
+/* Directory holding rva/<build>_mac.tsv for standalone dsrig.dylib: DSRIG_MOD_DIR, else next to the dylib,
+   else its parent folder (repo root when dylib is in build/dsrig.dylib). */
+static const char *find_rv_dir(const char *build, char *out, size_t n) {
+    const char *env = getenv("DSRIG_MOD_DIR");
+    if (env && *env) { snprintf(out, n, "%s", env); return out; }
+    Dl_info di;
+    if (!dladdr((void *)rig_log, &di) || !di.dli_fname) return NULL;
+    char d[1100]; snprintf(d, sizeof d, "%s", di.dli_fname);
+    char *sl = strrchr(d, '/'); if (!sl) return NULL; *sl = 0;
+    if (build && *build) {
+        char p[1400];
+        snprintf(p, sizeof p, "%s/rva/%s_mac.tsv", d, build);
+        if (!access(p, R_OK)) { snprintf(out, n, "%s", d); return out; }
+        snprintf(p, sizeof p, "%s/../rva/%s_mac.tsv", d, build);
+        if (!access(p, R_OK)) { snprintf(out, n, "%s/..", d); return out; }
+    }
+    snprintf(out, n, "%s", d);
+    return out;
 }
 
 /* ---- Units Laboratory (custom-modes.dylib; a launcher mod, its My Units test commands only): loaded the way the loader loads a module: dlopen RTLD_LOCAL, then its
@@ -88,6 +134,7 @@ static void custom_modes_start(void) {
     dsl_module_load_fn ld = (dsl_module_load_fn)dlsym(h, "dsl_module_load");
     dsl_module_early_fn early = (dsl_module_early_fn)dlsym(h, "dsl_module_early");
     if (!api || *api < 1 || *api > DSL_API_VERSION) { rig_log("custom-modes: not a module (API %d)", api ? (int)*api : -1); return; }
+    cm_host.game_build = rig_game_build();
     cm_host.ga_base = ds_base;
     int r = ld ? ld(&cm_host, &cm_self) : 0;
     if (!r && early) r = early(&cm_host, &cm_self);
@@ -119,12 +166,58 @@ static void on_image(const struct mach_header *mh, intptr_t slide) {
     if (!dladdr(mh, &di) || !di.dli_fname || !strstr(di.dli_fname, "/GameAssembly.dylib")) return;
     const struct mach_header_64 *h = (const void*)mh;
     if (h->magic != MH_MAGIC_64) return;
-    char uuid[40]; uuid_of(h, uuid, sizeof uuid);
-    if (strcmp(uuid, RIG_GA_UUID)) { rig_log("GameAssembly uuid %s is not build %s: rig inactive", uuid, RIG_BUILD); return; }
+    char uuid[40]; uint64_t macho_end = 0, macho_text_lo = 0;
+    parse_ga_macho(h, uuid, sizeof uuid, &macho_end, &macho_text_lo);
+    const RigBuildDesc *desc = find_build(uuid);
+    RigBuildDesc dyn_desc = { 0 };
+    char rv_dir_buf[1200];
+    int rv_loaded = 0;
+    if (!desc) {
+        const char *eb = getenv("DSRIG_BUILD"), *eu = getenv("DSRIG_GA_UUID");
+        if (eb && *eb && eu && *eu && !strcasecmp(uuid, eu)) {
+            dyn_desc.build = eb; dyn_desc.ga_uuid = uuid;
+            desc = &dyn_desc;
+        } else if (eb && *eb && (!eu || !*eu)) {
+            const char *rdir = find_rv_dir(eb, rv_dir_buf, sizeof rv_dir_buf);
+            if (!rig_rv_load(eb, rdir)) {
+                const char *tu = rig_rv_str_param("ga_uuid");
+                if (tu && !strcasecmp(tu, uuid)) {
+                    dyn_desc.build = eb; dyn_desc.ga_uuid = uuid;
+                    desc = &dyn_desc; rv_loaded = 1;
+                } else {
+                    rig_rv_reset();
+                    rig_log("GameAssembly uuid %s does not match ga_uuid in rva/%s_mac.tsv: rig inactive", uuid, eb);
+                    return;
+                }
+            }
+        }
+    }
+    if (!desc) { rig_log("GameAssembly uuid %s is not a known build (reference %s): rig inactive", uuid, RIG_BUILD); return; }
+    if (!rv_loaded) {
+        const char *rdir = find_rv_dir(desc->build, rv_dir_buf, sizeof rv_dir_buf);
+        if (rig_rv_load(desc->build, rdir)) return;
+    }
+    RigHookLayout lay = {
+        .image_end = desc->image_end ? desc->image_end : macho_end,
+        .text_lo   = macho_text_lo,
+        .cave_lo   = desc->cave_lo,
+        .cave_hi   = desc->cave_hi,
+        .slot_lo   = desc->slot_lo,
+        .slot_hi   = desc->slot_hi,
+    };
+    if (rig_rv_on) {
+        uint64_t v = 0;
+        if (rig_rv_param("image_end", &v) && v) lay.image_end = v;
+        if (rig_rv_param("cave_lo", &v))        lay.cave_lo = v;
+        if (rig_rv_param("cave_hi", &v))        lay.cave_hi = v;
+        if (rig_rv_param("slot_lo", &v))        lay.slot_lo = v;
+        if (rig_rv_param("slot_hi", &v))        lay.slot_hi = v;
+    }
+    rig_hook_set_layout(&lay);
     ds_base = (uintptr_t)mh;
-    rig_log("GameAssembly %s mapped at %p (build %s)", di.dli_fname, (void*)ds_base, RIG_BUILD);
+    rig_log("GameAssembly %s mapped at %p (build %s, uuid %s, image_end %#llx)",
+            di.dli_fname, (void*)ds_base, rig_game_build(), uuid, (unsigned long long)lay.image_end);
     snprintf(cm_ga, sizeof cm_ga, "%s", di.dli_fname);
-    if (rig_rv_load(RIG_BUILD, NULL)) return;                   /* the rig: reference version only (DSRIG_RV_TABLE: tests) */
     int bad = 0;
     bad |= rig_hook(0xD1B648, (void*)my_update, (void**)&o_update, "MainFlow.Update");
     bad |= rig_hook(0x507B74C, (void*)my_pdp, (void**)&o_pdp, "Application.get_persistentDataPath");

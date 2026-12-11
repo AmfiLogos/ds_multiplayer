@@ -58,3 +58,5 @@ MAPS=${MP_MAPS:-../maps}; maps=($MAPS/hub_*.json(N) $MAPS/base_*.json(N))
 (( ${#maps} )) || { MAPS=$HOME/ds_multiplayer/maps; maps=($MAPS/hub_*.json(N) $MAPS/base_*.json(N)); }
 (( ${#maps} )) || echo "warning: no map files in $MAPS (maps/README.md): Foreign Expedition / hub tests will fail on \"no map\"" >&2
 for m in $maps; do cp -c $m $OUT/ 2>/dev/null || cp $m $OUT/; done
+rvas=(../rva/*.tsv(N))
+if (( ${#rvas} )); then mkdir -p $OUT/rva; for f in $rvas; do cp -c $f $OUT/rva/ 2>/dev/null || cp $f $OUT/rva/; done; fi

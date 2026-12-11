@@ -16,11 +16,27 @@
 #define RIG_SLOT_LO 0x6B9B800ULL
 #define RIG_SLOT_HI 0x6B9C000ULL
 
+typedef struct {
+    const char *build;                 /* Steam build id, e.g. "25846389" */
+    const char *ga_uuid;               /* arm64 GameAssembly.dylib LC_UUID (uppercase dashed) */
+    uint64_t cave_lo, cave_hi;         /* optional fallback __TEXT zero tail (0 = none) */
+    uint64_t slot_lo, slot_hi;         /* optional fallback slot area (0 = none) */
+    uint64_t image_end;                /* optional image end RVA (0 = auto from Mach-O segments) */
+} RigBuildDesc;
+
+typedef struct {
+    uint64_t image_end;                /* end of GameAssembly image (RVA; 0 = reference default) */
+    uint64_t text_lo;                  /* start of __TEXT executable sections (RVA) */
+    uint64_t cave_lo, cave_hi;         /* optional fallback __TEXT zero tail (0 = none) */
+    uint64_t slot_lo, slot_hi;         /* optional fallback slot area (0 = none) */
+} RigHookLayout;
+
 extern uintptr_t ds_base;
 extern char rig_dir[1024];             /* instance folder (env DSRIG_DIR) */
 void rig_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 /* rig_hook.c */
+void rig_hook_set_layout(const RigHookLayout *lay);
 int rig_hook(uintptr_t rva, void *repl, void **orig, const char *who);
 
 /* rig_win.c: keep every window invisible and the app inactive */
@@ -71,6 +87,11 @@ extern int rig_rv_on;
 uintptr_t rig_rv_slow(uintptr_t ref);
 static inline uintptr_t rv(uintptr_t ref) { return rig_rv_on ? rig_rv_slow(ref) : ref; }
 int rig_rv_load(const char *build, const char *module_dir);
+void rig_rv_reset(void);
+int rig_rv_has(uintptr_t ref);
+int rig_rv_param(const char *key, uint64_t *out);
+const char *rig_rv_str_param(const char *key);
+const char *rig_game_build(void);
 int rig_rv_missing_count(void);
 const char *rig_rv_ranges_name(void);
 #define F(va, T) ((T)(void *)(ds_base + rv(va)))

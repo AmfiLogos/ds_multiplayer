@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include "net/dsnet.h"
 
-#define MP_BUILD_ID     "25846389"
+#define MP_BUILD_ID     "25846389"   /* reference build default; runtime build set by mp_set_build_id() */
 #define MP_MOD_VERSION  1u
 
 /* GameSpeed / GamePauseReason values of the game (dump.cs TypeDefIndex 1398 / 1401) */
@@ -113,6 +113,8 @@ typedef struct mp_stats {
 } mp_stats;
 
 void mp_set_log(void (*fn)(const char *line));
+void mp_set_build_id(const char *build_id);
+const char *mp_build_id(void);               /* active game build string for handshakes (defaults to MP_BUILD_ID) */
 const char *mp_last_other_world(void);
 const char *mp_full_diff(mp_session *s);   /* the newest full-state difference (sections, keys), "" if none */   /* DSNET_REJ_OTHER_WORLD: the name of the world the host runs instead */
 

@@ -584,6 +584,13 @@ void mp_get_stats(mp_session *s, mp_stats *o) {
     o->player = dsnet_player_id(s->c);
 }
 
+static char active_build_id[32] = MP_BUILD_ID;
+void mp_set_build_id(const char *build_id) {
+    if (build_id && *build_id) snprintf(active_build_id, sizeof active_build_id, "%s", build_id);
+    else snprintf(active_build_id, sizeof active_build_id, "%s", MP_BUILD_ID);
+}
+const char *mp_build_id(void) { return active_build_id; }
+
 int (*mp_session_optional)(char *out, size_t n);
 /* ---------------------------------------------------------------- session */
 /* mp_start in two halves: begin connects and sends the HELLO (no wait); the WELCOME part runs in start_welcomed. */
@@ -592,7 +599,7 @@ mp_session *mp_start_begin(const mp_config *cfg, const mp_game_api *api) {
     s->cfg = *cfg; s->api = *api;
     s->handlers[MP_ORDER_MOVE] = order_move_default;
     s->shown_speed = 1;
-    dsnet_set_identity(MP_BUILD_ID, MP_MOD_VERSION);
+    dsnet_set_identity(mp_build_id(), MP_MOD_VERSION);
     {   /* launcher session: gameplay mod set + match rule in the HELLO; the host's server refuses a joiner that differs */
         int van; char ms[65]; static char mods[DSNET_MODLINES_MAX];
         int rc = mp_session_mods(&van, ms, mods, sizeof mods);
@@ -616,7 +623,7 @@ mp_session *mp_start_begin(const mp_config *cfg, const mp_game_api *api) {
         if (cfg->min_players > 0) d.min_players = cfg->min_players;
         if (cfg->tick_ms > 0) { d.tick_ms = cfg->tick_ms; d.net_ms = cfg->tick_ms * 2; }
         if (cfg->fp_interval > 0) d.fp_interval = cfg->fp_interval;
-        d.build_id = MP_BUILD_ID; d.mod_version = MP_MOD_VERSION;
+        d.build_id = mp_build_id(); d.mod_version = MP_MOD_VERSION;
         d.allow_spectators = cfg->allow_spectators;
         s->srv = dsnet_server_start(&d);
         if (!s->srv) { mlog("host: cannot listen on port %u", cfg->port); free(s); return NULL; }

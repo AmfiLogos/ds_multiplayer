@@ -110,8 +110,10 @@ static void hk_etc_show(Obj self, Obj key, void *mi) {
     F(0xF38A00, void (*)(Obj, void *))(self, NULL);          /* Tooltip_Base.DisableHoldLayout */
     u_gc_free(h_last_tip); h_last_tip = u_gc_new(self);
 }
-/* build guard: the first instruction of every game function we call, read from GameAssembly 25846389 (Mac). A different
-   build (or a wrong address) = no tooltips at all, never a call into the wrong code. */
+/* build guard: on the reference build (25846389), verify the exact first instruction of every tooltip game function.
+   When rig_rv_on is active (another build via rva/<build>_mac.tsv), require every entry to be present in the table and
+   point at valid non-zero code (honoring optional prologue_0x<ref> named rows when present) so valid builds with
+   slightly different compiler prologues are not falsely rejected. */
 static int build_ok(void) {
     static int ok = -1;
     if (ok >= 0) return ok;
@@ -119,8 +121,38 @@ static int build_ok(void) {
                                                                      { 0xF4A648, 0xd104c3ff }, { 0xF4AA04, 0xd10103ff },
                                                                      { 0xF387DC, 0x6dba2beb } };
     ok = 1;
-    for (size_t i = 0; i < sizeof want / sizeof want[0]; i++)
-        if (*(const uint32_t *)(ds_base + rv(want[i].rva)) != want[i].ins) { ok = 0; rig_log("tip: game function %#lx does not match build 25846389: tooltips off", (unsigned long)want[i].rva); }
+    for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
+        if (rig_rv_on) {
+            if (!rig_rv_has(want[i].rva)) {
+                ok = 0;
+                rig_log("tip: game function %#lx is not in build %s address table: tooltips off", (unsigned long)want[i].rva, rig_game_build());
+                continue;
+            }
+            uintptr_t cur = rv(want[i].rva);
+            uint32_t got = *(const uint32_t *)(ds_base + cur);
+            if (!cur || got == 0 || got == 0xFFFFFFFFu) {
+                ok = 0;
+                rig_log("tip: game function %#lx -> %#lx invalid word %08x on build %s: tooltips off",
+                        (unsigned long)want[i].rva, (unsigned long)cur, got, rig_game_build());
+                continue;
+            }
+            uint64_t exp = 0;
+            char key[32]; snprintf(key, sizeof key, "prologue_%#lx", (unsigned long)want[i].rva);
+            if (rig_rv_param(key, &exp)) {
+                if (got != (uint32_t)exp) {
+                    ok = 0;
+                    rig_log("tip: game function %#lx -> %#lx word %08x != expected %08x on build %s: tooltips off",
+                            (unsigned long)want[i].rva, (unsigned long)cur, got, (uint32_t)exp, rig_game_build());
+                }
+            } else if (got != want[i].ins) {
+                rig_log("tip: build %s: %#lx -> %#lx prologue %08x (ref %08x, table-mapped)",
+                        rig_game_build(), (unsigned long)want[i].rva, (unsigned long)cur, got, want[i].ins);
+            }
+        } else if (*(const uint32_t *)(ds_base + rv(want[i].rva)) != want[i].ins) {
+            ok = 0;
+            rig_log("tip: game function %#lx does not match build %s: tooltips off", (unsigned long)want[i].rva, RIG_BUILD);
+        }
+    }
     return ok;
 }
 static int scene_ready(void) { int sc = scene(); return (sc == 1 || sc == 2) && !busy(); }   /* title / campaign, not loading */

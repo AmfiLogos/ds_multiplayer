@@ -285,7 +285,7 @@ static void zero_fma3_flag(const char *when) {
 
 static void install(HMODULE ga) {
     ds_base = (uintptr_t)ga;
-    rig_log("GameAssembly mapped at %p (build %s)", (void *)ds_base, RIG_BUILD);
+    rig_log("GameAssembly mapped at %p (build %s)", (void *)ds_base, rig_game_build());
     zero_fma3_flag("load");
     int bad = 0;
     bad |= rig_hook(W_MAINFLOW_UPDATE, (void *)my_update, (void **)&o_update, "MainFlow.Update");

@@ -431,9 +431,37 @@ static bool h_fadeout(Obj it, void *mi) {
     }
     return r;
 }
-/* A hook added by fastboot_mp goes in only when the method still starts with the bytes of build 25846389 (the rig
-   itself only runs on that GameAssembly, rig_main.c): another build or another hook at that place = stock behaviour. */
+/* A hook added by fastboot_mp goes in only when the method starts with build 25846389's bytes on the reference build,
+   or is explicitly present in the active build's RVA table (optional prologue0_0x<ref> / prologue1_0x<ref> guards)
+   when rig_rv_on is active: a missing mapping or bad bytes = stock behaviour. */
 static int hook_checked(uintptr_t va, uint32_t w0, uint32_t w1, void *repl, void **orig, const char *who) {
+    if (rig_rv_on) {
+        if (!rig_rv_has(va)) {
+            rig_log("mp: %s not hooked: %#lx is not in build %s address table (stock behaviour)", who, (unsigned long)va, rig_game_build());
+            return -1;
+        }
+        uintptr_t cur = rv(va);
+        const volatile uint32_t *p = (const volatile uint32_t *)(ds_base + cur);
+        if (!cur || p[0] == 0 || p[0] == 0xFFFFFFFFu || p[1] == 0 || p[1] == 0xFFFFFFFFu) {
+            rig_log("mp: %s not hooked: %#lx -> %#lx invalid bytes %08x %08x on build %s (stock behaviour)",
+                    who, (unsigned long)va, (unsigned long)cur, p[0], p[1], rig_game_build());
+            return -1;
+        }
+        uint64_t exp0 = 0, exp1 = 0;
+        char k0[32], k1[32];
+        snprintf(k0, sizeof k0, "prologue0_%#lx", (unsigned long)va);
+        snprintf(k1, sizeof k1, "prologue1_%#lx", (unsigned long)va);
+        if ((rig_rv_param(k0, &exp0) && p[0] != (uint32_t)exp0) ||
+            (rig_rv_param(k1, &exp1) && p[1] != (uint32_t)exp1)) {
+            rig_log("mp: %s not hooked: %#lx -> %#lx bytes %08x %08x do not match build %s table guard (stock behaviour)",
+                    who, (unsigned long)va, (unsigned long)cur, p[0], p[1], rig_game_build());
+            return -1;
+        }
+        if (p[0] != w0 || p[1] != w1)
+            rig_log("mp: %s build %s: %#lx -> %#lx prologue %08x %08x (ref %08x %08x, table-mapped)",
+                    who, rig_game_build(), (unsigned long)va, (unsigned long)cur, p[0], p[1], w0, w1);
+        return rig_hook(va, repl, orig, who);
+    }
     const volatile uint32_t *p = (const volatile uint32_t *)(ds_base + rv(va));
     if (p[0] != w0 || p[1] != w1) { rig_log("mp: %s not hooked: its first bytes %08x %08x are not build %s's (stock behaviour)", who, p[0], p[1], RIG_BUILD); return -1; }
     return rig_hook(va, repl, orig, who);
@@ -992,6 +1020,7 @@ static int session_optional(char *out, size_t n) {
     return f ? f(out, n) : 0;
 }
 void mp_game_install(void) {
+    mp_set_build_id(rig_game_build());
     mp_session_optional = session_optional;
     ui_color_resolver = color_of_slot;
     mp_set_log(mp_rig_log);
@@ -1208,7 +1237,7 @@ int mp_game_host(const mp_config *c) {
     if (start_now(&cfg)) { start_failed = 1; return -2; }
     ended = 0;
     if (steam_ready()) {
-        steam_host = dsnet_steam_host_start(mp_server_port(S), MP_BUILD_ID, MP_MOD_VERSION, 8 + DSNET_SPECTATORS_MAX);   /* + spectators */
+        steam_host = dsnet_steam_host_start(mp_server_port(S), mp_build_id(), MP_MOD_VERSION, 8 + DSNET_SPECTATORS_MAX);   /* + spectators */
         rig_log("mp: Steam lobby %s", steam_host ? "being created" : "failed");
     }
     return 0;
@@ -1235,7 +1264,7 @@ int mp_game_join(const mp_config *c) {
     if (!strncmp(cfg.host_addr, "steam:", 6)) {
         if (!steam_ready()) return -3;
         uint64_t lobby = strtoull(cfg.host_addr + 6, NULL, 10);
-        steam_join = lobby ? dsnet_steam_join_lobby(lobby, MP_BUILD_ID, MP_MOD_VERSION) : NULL;
+        steam_join = lobby ? dsnet_steam_join_lobby(lobby, mp_build_id(), MP_MOD_VERSION) : NULL;
         if (steam_join) { join_lobby_id = lobby; ended = 0; }
         return steam_join ? 0 : -3;                          /* connects in mp_game_poll once the bridge is up */
     }
@@ -1383,7 +1412,7 @@ static void ar_frame(void) {
         if (!strncmp(AR.cfg.host_addr, "steam:", 6)) {
             if (!steam_ready()) { AR.next = now + 2000; AR.tries--; return; }
             uint64_t lobby = strtoull(AR.cfg.host_addr + 6, NULL, 10);
-            AR.sj = lobby ? dsnet_steam_join_lobby(lobby, MP_BUILD_ID, MP_MOD_VERSION) : NULL;
+            AR.sj = lobby ? dsnet_steam_join_lobby(lobby, mp_build_id(), MP_MOD_VERSION) : NULL;
             if (!AR.sj) { ar_retry("Steam lobby join did not start"); return; }
             AR.phase = AR_STEAM;
         } else {

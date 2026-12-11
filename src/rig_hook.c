@@ -11,17 +11,27 @@
 
 static uintptr_t next_stub, next_slot, stub_hi, slot_hi;
 static uintptr_t late_stub, late_hi;      /* hooks installed after the game started (e.g. ui_teams on its first frame) */
+static uintptr_t table_lo, table_hi;      /* bounds of our anonymous hook table when mapped */
 int rig_hooks_late;                       /* set by rig_main at the first MainFlow.Update */
 
 /* Hook table (2026-10-12: 80 -> 682). Stubs and slots live in one anonymous region mapped right
-   after GameAssembly's image (__LINKEDIT ends at RIG_IMAGE_END), so every site in __TEXT is within the
-   +-128 MB reach of its `b stub`. Page 1: stubs (RX, re-protected around each write); page 2: slots (RW). */
+   after GameAssembly's image (__LINKEDIT ends at image_end, default RIG_IMAGE_END for 25846389), so every site
+   in __TEXT is within the +-128 MB reach of its `b stub`. Page 1: stubs (RX, re-protected around each write);
+   page 2: slots (RW); page 3: late stubs (RX). */
 #define RIG_IMAGE_END 0x6C94000ULL
-static int table_init(void) {
-    mach_vm_size_t sz = 3 * 0x4000;
-    for (uintptr_t a = ds_base + RIG_IMAGE_END; a + sz < ds_base + 0x7F00000ULL; a += 0x100000) {
+static RigHookLayout lay = { RIG_IMAGE_END, 0, RIG_CAVE_LO, RIG_CAVE_HI, RIG_SLOT_LO, RIG_SLOT_HI };
+
+void rig_hook_set_layout(const RigHookLayout *l) {
+    if (!l || next_stub) return;
+    lay = *l;
+    if (!lay.image_end) lay.image_end = RIG_IMAGE_END;
+}
+
+static int table_try(uintptr_t start, uintptr_t limit, uintptr_t step, mach_vm_size_t sz) {
+    for (uintptr_t a = start; a + sz < limit; a += step) {
         mach_vm_address_t addr = a;
         if (mach_vm_allocate(mach_task_self(), &addr, sz, VM_FLAGS_FIXED) != KERN_SUCCESS) continue;
+        table_lo = addr; table_hi = addr + sz;
         next_stub = addr; stub_hi = addr + 0x4000;
         next_slot = addr + 0x4000; slot_hi = addr + 0x8000;
         late_stub = addr + 0x8000; late_hi = addr + 0xC000;     /* own page: making it writable never touches */
@@ -30,13 +40,29 @@ static int table_init(void) {
         rig_log("hook table at GameAssembly+%#lx: up to %d hooks", (unsigned long)(addr - ds_base), (int)(0x4000 / 24));
         return 0;
     }
-    /* fallback: the old cave in __TEXT's zero tail (80 hooks) */
-    next_stub = ds_base + RIG_CAVE_LO; stub_hi = ds_base + RIG_CAVE_HI;
-    next_slot = ds_base + RIG_SLOT_LO; slot_hi = ds_base + RIG_SLOT_HI;
-    rig_log("hook table: no free region after the image, using the 80-stub cave");
-    return 0;
+    return -1;
 }
-static int in_table(uintptr_t a) { return a >= ds_base + RIG_IMAGE_END; }
+
+static int table_init(void) {
+    mach_vm_size_t sz = 3 * 0x4000;
+    uintptr_t img_end = (uintptr_t)((lay.image_end + 0x3FFFULL) & ~0x3FFFULL);
+    uintptr_t start = ds_base + img_end;
+    uintptr_t limit = ds_base + (uintptr_t)lay.text_lo + 0x7F00000ULL;
+    if (!table_try(start, limit, 0x100000, sz)) return 0;
+    if (!table_try(start, limit, 0x4000, sz)) return 0;
+    /* fallback: the old cave in __TEXT's zero tail (80 hooks), only when this build defines valid cave/slot bounds */
+    if (lay.cave_lo && lay.cave_hi > lay.cave_lo && lay.slot_lo && lay.slot_hi > lay.slot_lo) {
+        next_stub = ds_base + (uintptr_t)lay.cave_lo; stub_hi = ds_base + (uintptr_t)lay.cave_hi;
+        next_slot = ds_base + (uintptr_t)lay.slot_lo; slot_hi = ds_base + (uintptr_t)lay.slot_hi;
+        rig_log("hook table: no free region after the image, using the fallback cave");
+        return 0;
+    }
+    rig_log("hook table: no free region after GameAssembly (image_end %#llx) and no fallback cave for build %s",
+            (unsigned long long)lay.image_end, rig_game_build());
+    return -1;
+}
+static int in_table(uintptr_t a) { return table_lo && a >= table_lo && a < table_hi; }
+static int b_reach(uintptr_t from, uintptr_t to) { intptr_t d = (intptr_t)(to - from); return d >= -(1 << 27) && d < (1 << 27); }
 
 static int is_pc_relative(uint32_t i) {
     if ((i & 0x1F000000) == 0x10000000) return 1;   /* adr, adrp */
@@ -61,7 +87,7 @@ static int all_zero(uintptr_t a, size_t n) { for (size_t i = 0; i < n; i++) if (
 static uint32_t enc_b(uintptr_t from, uintptr_t to) { return 0x14000000u | (uint32_t)(((intptr_t)(to - from) >> 2) & 0x3FFFFFF); }
 
 int rig_hook(uintptr_t rva, void *repl, void **orig, const char *who) {
-    if (!next_stub) table_init();
+    if (!next_stub && table_init() != 0) return -1;
     uintptr_t site = ds_base + rv(rva);
     uint32_t insn = *(volatile uint32_t*)site;
     if (is_pc_relative(insn)) { rig_log("%s: hook refused: %#lx starts with PC-relative %08x", who, (unsigned long)rva, insn); return -1; }
@@ -70,6 +96,7 @@ int rig_hook(uintptr_t rva, void *repl, void **orig, const char *who) {
     uintptr_t hi = (ns == &late_stub) ? late_hi : stub_hi;
     if (*ns + 24 > hi || next_slot + 8 > slot_hi) { rig_log("%s: no stub left", who); return -1; }
     uintptr_t stub = *ns, slot = next_slot;
+    if (!b_reach(site, stub) || !b_reach(stub + 20, site + 4)) { rig_log("%s: hook refused: stub out of branch range", who); return -1; }
     if (!all_zero(stub, 24) || !all_zero(slot, 8)) { rig_log("%s: stub/slot area not free", who); return -1; }
     int64_t pages = (int64_t)((slot & ~(uintptr_t)0xFFF) - (stub & ~(uintptr_t)0xFFF)) >> 12;
     uint32_t code[6];

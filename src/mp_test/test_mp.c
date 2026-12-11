@@ -700,9 +700,39 @@ static void test_leave_nopause(void) {
     printf("%s leave_nopause: with pause mode off a disconnect still holds everyone (0 ticks) until Keep playing (%.1fs)\n", ok ? "PASS" : "FAIL", (now_ms() - t0) / 1000);
 }
 
+/* ---- 5f. runtime build_id: two peers on a non-reference build connect; cross-build peer is cleanly rejected ---- */
+static void test_build_id(void) {
+    int ok = 1; double t0 = now_ms();
+    CHECK(!strcmp(mp_build_id(), MP_BUILD_ID), "default build_id %s != %s", mp_build_id(), MP_BUILD_ID);
+    mp_set_build_id("26999999");
+    CHECK(!strcmp(mp_build_id(), "26999999"), "set build_id %s", mp_build_id());
+    peer *h = peer_new("host", 100000), *c1 = peer_new("c1", 100000), *c2 = peer_new("c2", 100000);
+    mp_config hc = host_cfg(1, 1, 1);
+    CHECK(join(h, &hc) == 0, "new-build host start failed");
+    uint16_t port = h->s ? mp_server_port(h->s) : 0;
+    mp_config cc1 = client_cfg(port, "c1");
+    CHECK(port && join(c1, &cc1) == 0, "same-build client join failed");
+    mp_set_build_id(MP_BUILD_ID);
+    mp_config cc2 = client_cfg(port, "c2");
+    mp_game_api a2 = mock_api(c2);
+    int why = 0;
+    c2->s = mp_start(&cc2, &a2, &why);
+    CHECK(c2->s == NULL && why == DSNET_REJ_BUILD, "cross-build join s=%p why=%d (want NULL, DSNET_REJ_BUILD=%d)", (void *)c2->s, why, DSNET_REJ_BUILD);
+    peer *both[2] = { h, c1 };
+    go(both, 2);
+    while ((timer_of(h) < 30 || timer_of(c1) < 30) && now_ms() - t0 < 5000) sleep_ms(5);
+    CHECK(timer_of(h) >= 30 && timer_of(c1) >= 30, "new-build pair did not advance (h=%u c1=%u)", timer_of(h), timer_of(c1));
+    stop_all(both, 2);
+    free(c2);
+    mp_set_build_id(MP_BUILD_ID);
+    printf("%s build_id: two peers on 26999999 connected & ticked; cross-build 25846389 rejected (DSNET_REJ_BUILD) (%.1fs)\n",
+           ok ? "PASS" : "FAIL", (now_ms() - t0) / 1000);
+}
+
 int main(void) {
     double t0 = now_ms();
     test_config();
+    test_build_id();
     test_orders();
     test_speed_pause();
     test_lobby_off();

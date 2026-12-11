@@ -22,7 +22,14 @@ build/owners_pick_test: owners_pick_test.c ../mp_owners_pick.h
 owners: build/owners_pick_test
 	./build/owners_pick_test
 
+build/rig_rv_test: rig_rv_test.c ../rig_rv.c ../rig.h
+	@mkdir -p build
+	nice -n 19 $(CC) $(CFLAGS) rig_rv_test.c ../rig_rv.c -lpthread -o $@
+
+rv: build/rig_rv_test
+	./build/rig_rv_test
+
 clean:
 	rm -rf build
 
-.PHONY: all test owners clean
+.PHONY: all test owners rv clean

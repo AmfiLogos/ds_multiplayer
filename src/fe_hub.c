@@ -51,7 +51,7 @@ static void map_path(char *o, size_t n, const char *stem) {
     char d[1100] = ""; const char *env = getenv("DSMP_MAPS_DIR");
     if (env && *env) snprintf(d, sizeof d, "%s", env);
     else { Dl_info di; if (dladdr((void *)map_path, &di) && di.dli_fname) { snprintf(d, sizeof d, "%s", di.dli_fname); char *sl = strrchr(d, '/'); if (sl) *sl = 0; else d[0] = 0; } }
-    snprintf(o, n, "%s/%s_%s.json", d[0] ? d : ".", stem, RIG_BUILD);
+    snprintf(o, n, "%s/%s_%s.json", d[0] ? d : ".", stem, rig_game_build());
 }
 static int fe_world_template(int kind, char **text, size_t *len, int *is_hub, char *err, size_t errn) {
     char p[1300];
@@ -64,7 +64,7 @@ static int fe_world_template(int kind, char **text, size_t *len, int *is_hub, ch
     map_path(p, sizeof p, "base");
     if ((*text = slurp(p, len))) { rig_log("fe hub: map %s", p); return 0; }
     rig_log("fe hub: no map file %s", p);
-    snprintf(err, errn, TR("The Multiplayer mod has no map for this game version (build %s). Update the Multiplayer mod."), RIG_BUILD);
+    snprintf(err, errn, TR("The Multiplayer mod has no map for this game version (build %s). Update the Multiplayer mod."), rig_game_build());
     return -1;
 }
 
