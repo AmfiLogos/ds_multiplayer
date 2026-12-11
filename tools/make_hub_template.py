@@ -55,12 +55,16 @@ def item_guids(comps):
 def main():
     args = sys.argv[1:]
     stock = None
+    hints_from = None
     if '--stock-template' in args:
         i = args.index('--stock-template'); stock = args[i + 1]; del args[i:i + 2]
+    if '--hints-from' in args:
+        i = args.index('--hints-from'); hints_from = args[i + 1]; del args[i:i + 2]
     if len(args) != 2: print(__doc__); sys.exit(1)
     src, out = args
     s = json.load(open(src, encoding='utf-8'))
     st0 = json.load(open(stock, encoding='utf-8')) if stock else None
+    hf0 = json.load(open(hints_from, encoding='utf-8')) if hints_from else None
     sections = list(st0.keys()) if st0 else STOCK_SECTIONS
     ec = s['EntityComponentSaveData']['EntityComponents']
     ecd = s['EntityContainerSaveData']
@@ -82,7 +86,7 @@ def main():
                 v = pr.get(f)
                 if isinstance(v, str) and v and not v.startswith('TEXTKEY_'): names.add(v)
     clan_name = s.get('ClanSaveData', {}).get('ClanName')
-    if clan_name: names.add(clan_name)
+    if clan_name and clan_name not in (HUB_NAME, 'Template'): names.add(clan_name)
 
     # 1. the units and their gear
     gone, unit_set = set(), set()
@@ -173,16 +177,18 @@ def main():
             except ValueError: css['EstablishSelectionPayload'] = ''
     h['IronModeEnabled'] = False; h['IsAutoSave'] = False
 
+    if not spawn and isinstance(hf0, dict) and isinstance(hf0.get('MPHubTemplate'), dict):
+        spawn = list(hf0['MPHubTemplate'].get('spawn') or [])
+        if diff is None:
+            diff = list(hf0['MPHubTemplate'].get('difficulty') or [])
+    if not spawn: print('FAIL: no spawn cells (the save has no clan unit at the settlement)'); sys.exit(2)
     s['MPHubTemplate'] = {'version': 1, 'spawn': spawn, 'difficulty': diff or []}
-
-    # checks: no removed guid left anywhere, no unit / clan name left
     text = json.dumps(s, ensure_ascii=False, separators=(',', ':'))
     left = [g for g in gone if g in text]
     bad = [n for n in names if json.dumps(n, ensure_ascii=False) in text or json.dumps(json.dumps(n))[1:-1] in text
            or (len(n) >= 6 and n in text)]   # as a JSON value, inside an embedded JSON string, or anywhere (longer names)
     if left or bad:
         print('FAIL: left in the file:', len(left), 'removed guids,', len(bad), 'names'); sys.exit(2)
-    if not spawn: print('FAIL: no spawn cells (the save has no clan unit at the settlement)'); sys.exit(2)
     open(out, 'w', encoding='utf-8').write(text)
     print(f'hub template written: {out} ({len(text)} bytes); removed {n_units} unit(s) and {len(gone) - n_units} item(s) they held; '
           f'sections dropped: {extra}; research {len(rd)} done; {len(spawn)} spawn cells; difficulty {diff}; '

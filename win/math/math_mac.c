@@ -9,6 +9,7 @@
 #include "dsmath.h"
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
+#include <mach-o/nlist.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <dlfcn.h>
@@ -93,31 +94,102 @@ static void uuid_of(const struct mach_header_64 *h, char *out, size_t n) {
 }
 
 static int done;
+static uint64_t active_rva[sizeof SLOTS / sizeof *SLOTS];
+static int active_rva_set;
+
+/* Dynamically resolve __la_symbol_ptr / __got slots for any non-reference GameAssembly build via Mach-O indirect symtab */
+static int resolve_slots_macho(const struct mach_header_64 *h, intptr_t slide, uintptr_t base) {
+    const struct symtab_command *symcmd = NULL;
+    const struct dysymtab_command *dysym = NULL;
+    const struct segment_command_64 *linkedit = NULL;
+    const uint8_t *p = (const uint8_t *)(h + 1);
+    for (uint32_t i = 0; i < h->ncmds; i++) {
+        const struct load_command *lc = (const void *)p;
+        if (lc->cmd == LC_SYMTAB) symcmd = (const void *)lc;
+        else if (lc->cmd == LC_DYSYMTAB) dysym = (const void *)lc;
+        else if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const void *)lc;
+            if (!strcmp(seg->segname, SEG_LINKEDIT)) linkedit = seg;
+        }
+        p += lc->cmdsize;
+    }
+    if (!symcmd || !dysym || !linkedit) return 0;
+    uintptr_t le_base = (uintptr_t)slide + (uintptr_t)linkedit->vmaddr - (uintptr_t)linkedit->fileoff;
+    const struct nlist_64 *syms = (const struct nlist_64 *)(le_base + symcmd->symoff);
+    const char *strs = (const char *)(le_base + symcmd->stroff);
+    const uint32_t *ind = (const uint32_t *)(le_base + dysym->indirectsymoff);
+    memset(active_rva, 0, sizeof active_rva);
+    int found = 0;
+    p = (const uint8_t *)(h + 1);
+    for (uint32_t i = 0; i < h->ncmds; i++) {
+        const struct load_command *lc = (const void *)p;
+        if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const void *)lc;
+            const struct section_64 *secs = (const struct section_64 *)(seg + 1);
+            for (uint32_t s = 0; s < seg->nsects; s++) {
+                uint32_t st = secs[s].flags & SECTION_TYPE;
+                if (st != S_LAZY_SYMBOL_POINTERS && st != S_NON_LAZY_SYMBOL_POINTERS) continue;
+                size_t cnt = (size_t)(secs[s].size / sizeof(void *));
+                uint32_t idx0 = secs[s].reserved1;
+                uintptr_t sec_va = (uintptr_t)slide + (uintptr_t)secs[s].addr;
+                for (size_t k = 0; k < cnt; k++) {
+                    uint32_t si = ind[idx0 + k];
+                    if ((si & (INDIRECT_SYMBOL_LOCAL | INDIRECT_SYMBOL_ABS)) || si >= symcmd->nsyms) continue;
+                    uint32_t strx = syms[si].n_un.n_strx;
+                    if (!strx || strx >= symcmd->strsize) continue;
+                    const char *nm = strs + strx;
+                    if (nm[0] == '_') nm++;
+                    for (size_t j = 0; j < sizeof SLOTS / sizeof *SLOTS; j++) {
+                        if (!active_rva[j] && !strcmp(nm, SLOTS[j].sym)) {
+                            active_rva[j] = (uint64_t)((sec_va + k * sizeof(void *)) - base);
+                            found++;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        p += lc->cmdsize;
+    }
+    return found;
+}
+
 static void on_image(const struct mach_header *mh, intptr_t slide) {
-    (void)slide;
     if (done) return;
     Dl_info di;
     if (!dladdr(mh, &di) || !di.dli_fname || !strstr(di.dli_fname, "/GameAssembly.dylib")) return;
     done = 1;
-    char uuid[40]; uuid_of((const struct mach_header_64 *)mh, uuid, sizeof uuid);
-    if (strcmp(uuid, GA_UUID)) { rig_log("dsmath: GameAssembly uuid %s is not 25846389: libm left alone", uuid); return; }
     uintptr_t base = (uintptr_t)mh;
+    char uuid[40]; uuid_of((const struct mach_header_64 *)mh, uuid, sizeof uuid);
+    int is_ref = !strcmp(uuid, GA_UUID);
+    if (is_ref) {
+        for (size_t i = 0; i < sizeof SLOTS / sizeof *SLOTS; i++) active_rva[i] = SLOTS[i].rva;
+        active_rva_set = 1;
+    } else {
+        int found = resolve_slots_macho((const struct mach_header_64 *)mh, slide, base);
+        if (!found) { rig_log("dsmath: GameAssembly uuid %s: no libm indirect symbols found; libm left alone", uuid); return; }
+        active_rva_set = 1;
+    }
     int n = 0, bad = 0;
     for (size_t i = 0; i < sizeof SLOTS / sizeof *SLOTS; i++) {
-        if (!SLOTS[i].fn) continue;
-        void **slot = (void **)(base + SLOTS[i].rva);
+        if (!SLOTS[i].fn || !active_rva[i]) continue;
+        void **slot = (void **)(base + active_rva[i]);
         mach_vm_address_t pg = (uintptr_t)slot & ~(uintptr_t)(vm_page_size - 1);
         if (mach_vm_protect(mach_task_self(), pg, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE) != KERN_SUCCESS) { bad++; continue; }
         *slot = SLOTS[i].fn;   /* __la_symbol_ptr is in __DATA (stays writable) */
         n++;
     }
-    rig_log("dsmath %s: %d libm pointers of GameAssembly redirected%s", DSMATH_VERSION, n, bad ? " (SOME FAILED)" : "");
+    rig_log("dsmath %s: %d libm pointers of GameAssembly redirected%s%s", DSMATH_VERSION, n,
+            is_ref ? "" : " (dynamic Mach-O)", bad ? " (SOME FAILED)" : "");
 }
 
 /* the probe for tests: returns the function a GameAssembly libm slot now points to */
 void *dsmath_mac_slot(uintptr_t base, const char *sym) {
     for (size_t i = 0; i < sizeof SLOTS / sizeof *SLOTS; i++)
-        if (!strcmp(SLOTS[i].sym, sym)) return *(void **)(base + SLOTS[i].rva);
+        if (!strcmp(SLOTS[i].sym, sym)) {
+            uint64_t rva = active_rva_set ? active_rva[i] : SLOTS[i].rva;
+            return rva ? *(void **)(base + rva) : NULL;
+        }
     return NULL;
 }
 
