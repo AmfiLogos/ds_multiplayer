@@ -84,19 +84,19 @@ static Obj dict_guid_get(Obj d, const uint8_t key[16]) {
 #define MAXMAPS 32
 static Obj handler_of[MAXMAPS];
 static void note_handler(Obj h) {
-    Obj rd = h ? AT(h, 0x10, Obj) : NULL; if (!rd) return;
-    int m = AT(rd, 0x10, int32_t);
+    Obj rd = h ? ATF(h, "Refactor.Runtime", "CombatDataHandler", "_runtimeData", 0x10, Obj) : NULL; if (!rd) return;
+    int m = ATF(rd, "Refactor.Runtime", "RuntimeMapData", "<MapType>k__BackingField", 0x10, int32_t);
     if (m >= 0 && m < MAXMAPS) handler_of[m] = h;
 }
 /* EntityDataContainer (campaign data +0x20) _runtimeMapDatas (+0x58) -> RuntimeMapData._combat (+0x60) */
 static Obj combat_of(int map) {
-    Obj c = cdc(); Obj edc = c ? AT(c, 0x20, Obj) : NULL;
-    Obj rd = edc ? dict_int_get(AT(edc, 0x58, Obj), map) : NULL;
-    Obj h = rd ? AT(rd, 0x60, Obj) : NULL;
+    Obj c = cdc(); Obj edc = c ? ATF(c, "Refactor.Main", "CampaignDataContainer", "EntityDataContainer", 0x20, Obj) : NULL;
+    Obj rd = edc ? dict_int_get(ATF(edc, "Refactor.Main", "EntityDataContainer", "_runtimeMapDatas", 0x58, Obj), map) : NULL;
+    Obj h = rd ? ATF(rd, "Refactor.Runtime", "RuntimeMapData", "_combat", 0x60, Obj) : NULL;
     return h ? h : (map >= 0 && map < MAXMAPS ? handler_of[map] : NULL);
 }
-Obj pvp_runtime_map(int map) { Obj h = combat_of(map); return h ? AT(h, 0x10, Obj) : NULL; }   /* CombatDataHandler._runtimeData (fe/fe_hub.c) */
-static Obj hed_of(Obj h, const uint8_t g16[16]) { return h ? dict_guid_get(AT(h, 0x30, Obj), g16) : NULL; }
+Obj pvp_runtime_map(int map) { Obj h = combat_of(map); return h ? ATF(h, "Refactor.Runtime", "CombatDataHandler", "_runtimeData", 0x10, Obj) : NULL; }   /* CombatDataHandler._runtimeData (fe/fe_hub.c) */
+static Obj hed_of(Obj h, const uint8_t g16[16]) { return h ? dict_guid_get(ATF(h, "Refactor.Runtime", "CombatDataHandler", "_entityHostiles", 0x30, Obj), g16) : NULL; }
 
 static void add_hostile(Obj hed, const uint8_t who[16], uint64_t pos) {
     G16 x; memcpy(&x, who, 16);
@@ -114,8 +114,9 @@ static void remove_hostile(Obj hed, const uint8_t who[16]) {
 static void pair(Obj h, const uint8_t a[16], const uint8_t b[16]) {
     Obj da = hed_of(h, a), db = hed_of(h, b);
     if (!da || !db) return;
-    add_hostile(da, b, AT(db, 0x20, uint64_t));
-    add_hostile(db, a, AT(da, 0x20, uint64_t));
+    int opos = RFO("Refactor.Runtime.Combat", "HostileEntityData", "_position", 0x20);
+    add_hostile(da, b, AT(db, opos, uint64_t));
+    add_hostile(db, a, AT(da, opos, uint64_t));
 }
 static void pair_all(Obj h, int on) {
     for (int i = 0; i < g.nunits; i++)
@@ -211,7 +212,7 @@ static bool h_aggro(Obj self, Obj unit, uint64_t pos, Obj *out, void *mi) {
     G16 gu; int t = team_of(unit, &gu); if (!t || !out || !*out) return r;
     /* own bucket: _factionAggros (+0x18) is keyed by (Faction, SubFaction); every PvP unit is (Player 1, Player 1).
        Dictionary<ValueTuple<int,int>, ref> entries: {hash, next, key i32 i32, value} = 0x18 bytes */
-    Obj d = AT(self, 0x18, Obj); if (!d) return r;
+    Obj d = ATF(self, "Refactor.Runtime", "CombatDataHandler", "_factionAggros", 0x18, Obj); if (!d) return r;
     Obj ent = AT(d, 0x18, Obj); int n = AT(d, 0x20, int32_t); Obj fad = NULL;
     for (int i = 0; ent && i < n; i++) {
         char *e = (char *)ent + 0x20 + i * 0x18;
@@ -307,16 +308,17 @@ static void key_str(Obj s, char *out, int n) {
     out[i] = 0;
 }
 static void h_deadapply(Obj self, Obj data, void *mi) {
-    Obj tgt = data ? AT(data, 0x18, Obj) : NULL;
+    Obj tgt = data ? ATF(data, "Refactor", "DeadApplyData", "<Target>k__BackingField", 0x18, Obj) : NULL;
     if (tgt && pvp_active(&g)) {
         G16 gt = gget(tgt);
         if (pvp_team_of_unit(&g, (const uint8_t *)&gt)) {
             n_death_skipped++;
             if (unit_conscious(tgt)) {
-                char k[64]; key_str(AT(data, 0x10, Obj), k, sizeof k);
+                Obj dkey = ATF(data, "Refactor", "DeadApplyData", "<Key>k__BackingField", 0x10, Obj);
+                char k[64]; key_str(dkey, k, sizeof k);
                 Obj d = obj_new(TI_DEADLY_DATA);
                 if (d) {
-                    F(VA_DEADLY_CTOR, void (*)(Obj, Obj, Obj, void *))(d, tgt, AT(data, 0x10, Obj), NULL);
+                    F(VA_DEADLY_CTOR, void (*)(Obj, Obj, Obj, void *))(d, tgt, dkey, NULL);
                     F(VA_DEADLY_APPLY, void (*)(Obj, Obj, void *))(self, d, NULL);
                     n_downed_made++;
                 }
@@ -339,7 +341,8 @@ static uint32_t n_passive_skipped;
 static void (*o_preg)(Obj, Obj, Obj, bool, void *);
 static int perm_has(Obj ent, int stat) {
     Obj sr = F(0x185FEDC, Obj (*)(Obj, void *))(ent, md(0x6691B40));          /* GetComponent<StatusReader> */
-    Obj sc = sr ? AT(sr, 0x10, Obj) : NULL, d = sc ? AT(sc, 0x40, Obj) : NULL;
+    Obj sc = sr ? ATF(sr, "Refactor", "StatusReader", "<Ref>k__BackingField", 0x10, Obj) : NULL;
+    Obj d = sc ? ATF(sc, "Refactor.Component", "StatusComponent", "_permanentStats", 0x40, Obj) : NULL;
     Obj ent_arr = d ? AT(d, 0x18, Obj) : NULL; int cnt = d ? AT(d, 0x20, int32_t) : 0;
     for (int i = 0; ent_arr && i < cnt; i++) {
         char *e = (char *)ent_arr + 0x20 + i * 16;                            /* {hash, next, key, value} */
@@ -424,9 +427,9 @@ static void find_ends(int map) {
     }
     if (nb) { blue[0] = (int32_t)(sx / nb); blue[1] = (int32_t)(sy / nb); }
     nportal = 0;
-    Obj c0 = cdc(); Obj edc = c0 ? AT(c0, 0x20, Obj) : NULL;
-    Obj bc = edc ? dict_int_get(AT(edc, 0x20, Obj), map) : NULL;
-    Obj bd = bc ? AT(bc, 0x18, Obj) : NULL;
+    Obj c0 = cdc(); Obj edc = c0 ? ATF(c0, "Refactor.Main", "CampaignDataContainer", "EntityDataContainer", 0x20, Obj) : NULL;
+    Obj bc = edc ? dict_int_get(ATF(edc, "Refactor.Main", "EntityDataContainer", "_buildingContainers", 0x20, Obj), map) : NULL;
+    Obj bd = bc ? ATF(bc, "Refactor.Main", "BuildingDataContainer", "_buildings", 0x18, Obj) : NULL;
     int64_t best = -1;
     if (bd) {
         Obj ent = AT(bd, 0x18, Obj); int n = AT(bd, 0x20, int32_t);
@@ -434,7 +437,7 @@ static void find_ends(int map) {
             char *e = (char *)ent + 0x20 + i * 0x20;
             if (*(int32_t *)e < 0) continue;
             Obj b = *(Obj *)(e + 0x18);
-            if (!b || !key_has(AT(b, 0x38, Obj), "Portal")) continue;
+            if (!b || !key_has(ATF(b, "Refactor", "BuildingEntity", "<Key>k__BackingField", 0x38, Obj), "Portal")) continue;
             int32_t c[2]; if (!unit_cell(map, (const uint8_t *)(e + 8), c)) continue;
             if (nportal < 16) { portal_cells[nportal][0] = c[0]; portal_cells[nportal][1] = c[1]; memcpy(portal_guid[nportal], e + 8, 16); nportal++; }
             int64_t d = (int64_t)(c[0] - blue[0]) * (c[0] - blue[0]) + (int64_t)(c[1] - blue[1]) * (c[1] - blue[1]);
@@ -480,11 +483,12 @@ static int roomy(Obj rd, int x, int y, int mx, int my) {                /* at le
     return n >= 6;
 }
 static void find_base_ends(int map) {
-    Obj h = combat_of(map), rd = h ? AT(h, 0x10, Obj) : NULL;             /* CombatDataHandler._runtimeData */
+    Obj h = combat_of(map), rd = h ? ATF(h, "Refactor.Runtime", "CombatDataHandler", "_runtimeData", 0x10, Obj) : NULL;  /* CombatDataHandler._runtimeData */
     int64_t sx = 0, sy = 0; int nu = 0; int32_t first[2] = { 0, 0 };
     for (int i = 0; i < g.nunits; i++) { int32_t c[2]; if (unit_cell(map, g.units[i].guid, c)) { if (!nu) { first[0] = c[0]; first[1] = c[1]; } sx += c[0]; sy += c[1]; nu++; } }
     if (!rd || !nu) { rig_log("pvp: base ends: no map data (%p) or no unit cell (%d): teams stay where they are", rd, nu); return; }
-    int mx = AT(rd, 0x28, int32_t), my = AT(rd, 0x2C, int32_t);           /* _maxSize */
+    int oms = RFO("Refactor.Runtime", "RuntimeMapData", "_maxSize", 0x28);
+    int mx = AT(rd, oms, int32_t), my = AT(rd, oms + 4, int32_t);          /* _maxSize */
     int cx = (int)(sx / nu), cy = (int)(sy / nu);
     if (!movable(rd, cx, cy, mx, my)) {                                    /* the mean cell may be a wall or a unit's cell: the nearest walkable one */
         int found = 0;
@@ -619,8 +623,9 @@ static int unit_xy(int map, const uint8_t g16[16], float *x, float *y) {   /* si
 }
 static int unit_held(int map, const uint8_t g16[16]) {    /* G: BehaviourOption WaitForOrder (EntityInfoComponent._behaviourOption bit 2) */
     Guid gg; memcpy(&gg, g16, 16); Obj u = find_unit(map, gg);
-    Obj ei = u ? AT(u, 0x40, Obj) : NULL, ec = ei ? AT(ei, 0x10, Obj) : NULL;
-    return ec && (AT(ec, 0x20, int32_t) & 2);
+    Obj ei = u ? ATF(u, "Refactor", "UnitEntity", "_info", 0x40, Obj) : NULL;
+    Obj ec = ei ? ATF(ei, "Refactor", "EntityInfoReader", "<Ref>k__BackingField", 0x10, Obj) : NULL;
+    return ec && (ATF(ec, "Refactor.Component", "EntityInfoComponent", "_behaviourOption", 0x20, int32_t) & 2);
 }
 static int64_t d2(const int32_t a[2], const int32_t b[2]) { int64_t dx = a[0] - b[0], dy = a[1] - b[1]; return dx * dx + dy * dy; }
 static int own_half(int t, const int32_t c[2]) { return d2(c, g.end_cell[t]) <= d2(c, g.end_cell[3 - t]); }   /* nearer its own end */
@@ -677,7 +682,7 @@ static int banners = 1, n_banner;    /* test switch (pvp_cfg banners): spawn the
 #define VA_EQ_ADD_EVENT       0xCCFAD4   /* EventQueue.AddEvent (trn_game.c) */
 static void spawn_banner(int map, const char *key, const int32_t c[2]) {
     (void)map;
-    Obj eq = mf ? AT(mf, 0x48, Obj) : NULL;
+    Obj eq = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_eventQueue", 0x48, Obj) : NULL;
     Obj ev = obj_new(TI_SPAWN_BUILDING_REQ);
     if (!eq || !ev) { rig_log("pvp: banner %s: no event queue", key); return; }
     uint64_t pos = (uint32_t)c[0] | ((uint64_t)(uint32_t)c[1] << 32);
@@ -693,13 +698,15 @@ static int n_markers;
 #define TI_DESPAWN_BUILDING_REQ 0x664C8D0
 #define VA_DESPAWN_BUILDING_REQ 0xD62CB4  /* DespawnBuildingRequested..ctor(MapType, BuildingEntity) */
 static void marker_remove(int map, const int32_t cell[2]) {
-    Obj c0 = cdc(); Obj edc = c0 ? AT(c0, 0x20, Obj) : NULL; Obj bc = edc ? dict_int_get(AT(edc, 0x20, Obj), map) : NULL; Obj bd = bc ? AT(bc, 0x18, Obj) : NULL;
+    Obj c0 = cdc(); Obj edc = c0 ? ATF(c0, "Refactor.Main", "CampaignDataContainer", "EntityDataContainer", 0x20, Obj) : NULL;
+    Obj bc = edc ? dict_int_get(ATF(edc, "Refactor.Main", "EntityDataContainer", "_buildingContainers", 0x20, Obj), map) : NULL;
+    Obj bd = bc ? ATF(bc, "Refactor.Main", "BuildingDataContainer", "_buildings", 0x18, Obj) : NULL;
     Obj ent = bd ? AT(bd, 0x18, Obj) : NULL; int n = bd ? AT(bd, 0x20, int32_t) : 0;
     for (int i = 0; ent && i < n; i++) {
         char *e = (char *)ent + 0x20 + i * 0x20; if (*(int32_t *)e < 0) continue;
-        Obj b = *(Obj *)(e + 0x18); if (!b || !key_has(AT(b, 0x38, Obj), "BannerStand")) continue;
+        Obj b = *(Obj *)(e + 0x18); if (!b || !key_has(ATF(b, "Refactor", "BuildingEntity", "<Key>k__BackingField", 0x38, Obj), "BannerStand")) continue;
         int32_t cc[2]; if (!unit_cell(map, (const uint8_t *)(e + 8), cc) || cc[0] != cell[0] || cc[1] != cell[1]) continue;
-        Obj eq = mf ? AT(mf, 0x48, Obj) : NULL, ev = obj_new(TI_DESPAWN_BUILDING_REQ);
+        Obj eq = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_eventQueue", 0x48, Obj) : NULL, ev = obj_new(TI_DESPAWN_BUILDING_REQ);
         if (!eq || !ev) return;
         F(VA_DESPAWN_BUILDING_REQ, void (*)(Obj, int32_t, Obj, void *))(ev, map, b, NULL);
         F(VA_EQ_ADD_EVENT, void (*)(Obj, Obj, void *))(eq, ev, NULL);
@@ -934,7 +941,8 @@ uint64_t pvp_tag_sig(void) {
 typedef struct { float x, y, z; } V3f;
 static V3f cam_last; static float cam_size_last;
 static void cam_to(float x, float y, float size) {
-    Obj cs0 = mf ? AT(mf, 0xD8, Obj) : NULL, cs = cs0 ? AT(cs0, 0x18, Obj) : NULL; if (!cs) return;
+    Obj cs0 = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignSetting", 0xD8, Obj) : NULL;
+    Obj cs = cs0 ? ATF(cs0, "Refactor.Main", "CampaignSettingContainer", "<CameraSetting>k__BackingField", 0x18, Obj) : NULL; if (!cs) return;
     V3f cur = F(0xD23584, V3f (*)(Obj, void *))(cs, NULL), np = { x, y, cur.z };
     cam_last = cur; cam_size_last = F(0xD23590, float (*)(Obj, void *))(cs, NULL);
     if (x > -1e8f) F(0xD22C54, void (*)(Obj, V3f, void *))(cs, np, NULL);
@@ -1010,14 +1018,15 @@ static uint32_t n_selgroup_enemy;
    selection of my player units (3003) that holds enemy PvP units: only enemies = the enemy group (3001: the game shows
    the monster inspect view, no command), else the enemies leave the list (rule enemy_windows on = stock). View only. */
 void pvp_select_after(Obj sd) {
-    if (!sd || !my_team_now() || pvp_rule_on("enemy_windows") || AT(sd, 0x10, int32_t) != 3003) return;
-    Obj l = AT(sd, 0x18, Obj); Obj items = l ? AT(l, 0x10, Obj) : NULL; int n = l ? AT(l, 0x18, int32_t) : 0;
+    int og = RFO("Refactor.Main.Processor", "SelectDataContainer", "_selectGroup", 0x10);
+    if (!sd || !my_team_now() || pvp_rule_on("enemy_windows") || AT(sd, og, int32_t) != 3003) return;
+    Obj l = ATF(sd, "Refactor.Main.Processor", "SelectDataContainer", "_selectedEntities", 0x18, Obj); Obj items = l ? AT(l, 0x10, Obj) : NULL; int n = l ? AT(l, 0x18, int32_t) : 0;
     if (!items || n <= 0 || n > 256) return;
     int en = 0;
     for (int i = 0; i < n; i++) { Obj e = AT(items, 0x20 + 8 * i, Obj); if (!e) continue; G16 ge = gget(e); if (enemy_unit((const uint8_t *)&ge)) en++; }
     if (!en) return;
     n_selgroup_enemy++;
-    if (en == n) { AT(sd, 0x10, int32_t) = 3001; rig_log("pvp: a click selected %d enemy unit(s): enemy view only (group 3001)", n); return; }
+    if (en == n) { AT(sd, og, int32_t) = 3001; rig_log("pvp: a click selected %d enemy unit(s): enemy view only (group 3001)", n); return; }
     int j = 0;
     for (int i = 0; i < n; i++) { Obj e = AT(items, 0x20 + 8 * i, Obj); G16 ge = gget(e); if (e && !enemy_unit((const uint8_t *)&ge)) AT(items, 0x20 + 8 * j++, Obj) = e; }
     for (int i = j; i < n; i++) AT(items, 0x20 + 8 * i, Obj) = NULL;
@@ -1178,9 +1187,9 @@ static void messages_frame(void) {
 /* host: START once every peer is on the arena floor and nobody is loading */
 static void auto_start_frame(void) {
     if (!is_host() || auto_start_match < 0 || g.phase != PVP_SETUP || !g.arena) return;
-    Obj c0 = cdc(); Obj dd = c0 ? AT(c0, 0x40, Obj) : NULL;
+    Obj c0 = cdc(); Obj dd = c0 ? ATF(c0, "Refactor.Main", "CampaignDataContainer", "DungeonDataContainer", 0x40, Obj) : NULL;
     mp_session *s = sess(); dsnet_client *c = s ? mp_client(s) : NULL;
-    int floor_now = dd ? AT(dd, 0x14, int32_t) : -1;
+    int floor_now = dd ? ATF(dd, "Refactor.Map", "RawDungeonDataContainer", "_currentFloor", 0x14, int32_t) : -1;
     static int64_t ok_since = -1;
     int there = g.arena == PVP_WHERE_BASE ? cur_map() == 0 : floor_now == g.floor;   /* base: nobody travels */
     int ready = there && !busy() && !(trn_flow_busy && trn_flow_busy()) && rig_det_mp_ready() && c && !dsnet_busy_mask(c);
@@ -1343,7 +1352,9 @@ char *pvp_exec(const char *cmd, const char *line) {
             for (int i = 0; ent && i < n; i++) {
                 char *e = (char *)ent + 0x20 + i * 0x20; if (*(int32_t *)e < 0) continue;
                 Obj u = *(Obj *)(e + 0x18); if (!u) continue; nu++;
-                Obj r = AT(u, 0x40, Obj); Obj ci = r ? AT(r, 0x10, Obj) : NULL; int fac = ci ? AT(ci, 0x18, int32_t) : -1;
+                Obj r = ATF(u, "Refactor", "UnitEntity", "_info", 0x40, Obj);
+                Obj ci = r ? ATF(r, "Refactor", "EntityInfoReader", "<Ref>k__BackingField", 0x10, Obj) : NULL;
+                int fac = ci ? ATF(ci, "Refactor.Component", "EntityInfoComponent", "_faction", 0x18, int32_t) : -1;
                 if (fac == 3) { if (!unit_dead(u)) nmon++; } else if (fac != 1) nother++;
             }
         }
@@ -1355,11 +1366,14 @@ char *pvp_exec(const char *cmd, const char *line) {
         bput(&q, "],\"portals\":[");
         for (int i = 0; i < nportal; i++) { Guid pg; memcpy(&pg, portal_guid[i], 16); char ps[64]; guid_str(pg, ps); bput(&q, "%s[%d,%d,\"%s\"]", i ? "," : "", portal_cells[i][0], portal_cells[i][1], ps); }
         bput(&q, "],\"banner_cells\":[");
-        { Obj c0 = cdc(); Obj edc = c0 ? AT(c0, 0x20, Obj) : NULL; Obj bc = edc ? dict_int_get(AT(edc, 0x20, Obj), map) : NULL; Obj bd = bc ? AT(bc, 0x18, Obj) : NULL; int k = 0;
+        { Obj c0 = cdc(); Obj edc = c0 ? ATF(c0, "Refactor.Main", "CampaignDataContainer", "EntityDataContainer", 0x20, Obj) : NULL;
+          Obj bc = edc ? dict_int_get(ATF(edc, "Refactor.Main", "EntityDataContainer", "_buildingContainers", 0x20, Obj), map) : NULL;
+          Obj bd = bc ? ATF(bc, "Refactor.Main", "BuildingDataContainer", "_buildings", 0x18, Obj) : NULL; int k = 0;
           Obj ent = bd ? AT(bd, 0x18, Obj) : NULL; int n = bd ? AT(bd, 0x20, int32_t) : 0;
           for (int i = 0; ent && i < n; i++) { char *e = (char *)ent + 0x20 + i * 0x20; if (*(int32_t *)e < 0) continue; Obj b = *(Obj *)(e + 0x18);
-            if (!b || !key_has(AT(b, 0x38, Obj), "BannerStand")) continue; int32_t cc[2] = { -1, -1 }; unit_cell(map, (const uint8_t *)(e + 8), cc);
-            bput(&q, "%s[%d,%d,%d]", k++ ? "," : "", cc[0], cc[1], key_has(AT(b, 0x38, Obj), "Blue")); } }
+            Obj bk = b ? ATF(b, "Refactor", "BuildingEntity", "<Key>k__BackingField", 0x38, Obj) : NULL;
+            if (!b || !key_has(bk, "BannerStand")) continue; int32_t cc[2] = { -1, -1 }; unit_cell(map, (const uint8_t *)(e + 8), cc);
+            bput(&q, "%s[%d,%d,%d]", k++ ? "," : "", cc[0], cc[1], key_has(bk, "Blue")); } }
         bput(&q, "],\"cuts\":{\"spawn\":%u,\"npc\":%u,\"dungeon_tick\":%u,\"portal\":%u,\"gameover\":%u,\"kick\":%d,\"death_skipped\":%u,\"downed_made\":%u,\"passive_skipped\":%u,\"events_held\":%u,\"markers\":%d},\"hold\":%d}",
              n_spawn_cut, n_npc_cut, n_dungeon_tick_cut, n_portal_refused, n_gameover_cut, n_kick, n_death_skipped, n_downed_made, n_passive_skipped, n_events_held, n_markers, pvp_hold_events(&g));
         return okj(&q);
@@ -1426,17 +1440,19 @@ char *pvp_exec(const char *cmd, const char *line) {
             Guid gg; memcpy(&gg, g.units[i].guid, 16); char gs[64]; guid_str(gg, gs);
             Obj u = map >= 0 ? find_unit(map, gg) : NULL; Obj d = hed_of(h, g.units[i].guid);
             int enemies = 0, nh = 0;
-            if (d && AT(d, 0x28, Obj)) {
-                nh = AT(AT(d, 0x28, Obj), 0x20, int32_t) - AT(AT(d, 0x28, Obj), 0x28, int32_t);   /* Count = _count (+0x20) - _freeCount (+0x28) */
+            Obj hd = d ? ATF(d, "Refactor.Runtime.Combat", "HostileEntityData", "_hostileEntities", 0x28, Obj) : NULL;
+            if (hd) {
+                nh = AT(hd, 0x20, int32_t) - AT(hd, 0x28, int32_t);   /* Count = _count (+0x20) - _freeCount (+0x28) */
                 for (int j = 0; j < g.nunits; j++)
-                    if (g.units[j].team != g.units[i].team && dict_guid_get(AT(d, 0x28, Obj), g.units[j].guid)) enemies++;
+                    if (g.units[j].team != g.units[i].team && dict_guid_get(hd, g.units[j].guid)) enemies++;
             }
             bput(&r, "%s{\"guid\":\"%s\",\"team\":%d,\"player\":%d,\"on_map\":%d", i ? "," : "", gs, g.units[i].team, g.units[i].player, u != NULL);
             if (u) {
                 int cs; Guid cur, force, tt; unit_combat(u, &cs, &cur, &force, &tt);
                 char cg[64], tg[64]; guid_str(cur, cg); guid_str(tt, tg);
-                Obj ei = AT(u, 0x40, Obj), ec = ei ? AT(ei, 0x10, Obj) : NULL;   /* EntityInfoReader -> EntityInfoComponent._behaviourOption (+0x20, Mac = Windows) */
-                bput(&r, ",\"options\":%d", ec ? AT(ec, 0x20, int32_t) : -1);
+                Obj ei = ATF(u, "Refactor", "UnitEntity", "_info", 0x40, Obj);
+                Obj ec = ei ? ATF(ei, "Refactor", "EntityInfoReader", "<Ref>k__BackingField", 0x10, Obj) : NULL;   /* EntityInfoReader -> EntityInfoComponent._behaviourOption (+0x20, Mac = Windows) */
+                bput(&r, ",\"options\":%d", ec ? ATF(ec, "Refactor.Component", "EntityInfoComponent", "_behaviourOption", 0x20, int32_t) : -1);
                 bput(&r, ",\"dead\":%d,\"hp\":%.2f,\"task\":%d,\"combat\":%d,\"target\":\"%s\",\"task_target\":\"%s\"", unit_dead(u), unit_stat(u, 9), unit_task(u), cs, cg, tg);
             }
             bput(&r, ",\"hed\":%d,\"hostile_entries\":%d,\"enemies_listed\":%d,\"out_tick\":%d,\"ordered\":%d}", d != NULL, nh, enemies, pvp_out_tick(&g, g.units[i].guid), g.units[i].ordered);

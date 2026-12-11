@@ -1355,6 +1355,13 @@ static void (*o_lu_target)(Obj, Obj, void *);
 static void (*o_trade_req)(Obj, Obj, void *);
 static void (*o_activate_view)(Obj, int, void *);
 static uintptr_t h_popups;                                   /* PopUpViewContainer (from ActivateView) */
+/* PopUpType enum shifted +2 for >= 20 in build 27316807 (ExpeditionResult=20, Compendium=21 inserted). */
+static int pop_type(int ref_type) { return (!rig_is_ref_build() && ref_type >= 20) ? ref_type + 2 : ref_type; }
+static int pop_ref_type(int cur_type) {
+    if (rig_is_ref_build()) return cur_type;
+    if (cur_type == 20 || cur_type == 21) return -1;         /* new in 27316807: ExpeditionResult / Compendium */
+    return cur_type >= 22 ? cur_type - 2 : cur_type;
+}
 static int popup_active(int type) {                          /* PopUpViewContainer.IsActivated 0xF62D64 */
     Obj c = u_gc_get(h_popups);
     return c && F(0xF62D64, bool (*)(Obj, int, void *))(c, type, NULL);
@@ -1407,7 +1414,7 @@ static void (*o_faction_refresh)(Obj, int, void *);
 static void (*o_faction_activate)(Obj, int, bool, void *);
 static void guild_button_apply(void) {
     Obj v = u_gc_get(h_faction_view); if (!u_alive(v)) return;
-    Obj arr = AT(v, 0x50, Obj); if (!arr || AT(arr, 0x18, int32_t) < 1) return;
+    Obj arr = ATF(v, "Refactor.UI", "FactionManagementView", "_clanMenuButtons", 0x50, Obj); if (!arr || AT(arr, 0x18, int32_t) < 1) return;
     Obj btn = AT(arr, 0x20, Obj); if (!u_alive(btn)) return;
     bool want = !mpx_ui_flag(MPUI_HIDE_GUILD_CONTACT), now = u_go_active_self(u_go(btn));   /* mp_api ui flag (FE hub, Recruiting Off) */
     if (want != now) { u_go_active(u_go(btn), want); rig_log("ui: Guild Contact button %s (Foreign Expedition hub, Recruiting %s)", want ? "shown" : "hidden", want ? "On or not a hub" : "Off"); }
@@ -1421,7 +1428,7 @@ static void hk_activate_view(Obj cont, int type, void *mi) {
     if (u_gc_get(h_popups) != cont) { u_gc_free(h_popups); h_popups = u_gc_new(cont); }
     if (type == 8 && mpx_ui_flag(MPUI_NO_RECRUIT_POPUP)) { rig_log("ui: recruitment window not offered (Foreign Expedition hub, Recruiting Off)"); return; }   /* owner: keep it simple */
     if (on()) {
-        ui_pop_kind k = ui_pop_kind_of(type);
+        ui_pop_kind k = ui_pop_kind_of(pop_ref_type(type));
         rig_log("ui: popup %d requested (me %d, caller +%#lx)", type, me(), (unsigned long)((uintptr_t)__builtin_return_address(0) - ds_base));
         if (k == UI_POP_LEVELUP || k == UI_POP_TRADE) {
             Obj u = u_gc_get(k == UI_POP_LEVELUP ? h_lu_unit : h_trade_unit);
@@ -1442,8 +1449,9 @@ static void hk_activate_view(Obj cont, int type, void *mi) {
             story_pause(1);
             /* lan_v8: a busy screen (recruitment, task planner...) must not hide the event: close this peer's other
                popups first (PopUpViewContainer.IsActivated / DeactivateView), except the return screen */
+            int ev_pop = pop_type(22);
             for (int t = 1; t < 48; t++) {
-                if (t == 22 || t == 3 || !F(0xF62D64, bool (*)(Obj, int, void *))(cont, t, NULL)) continue;
+                if (t == ev_pop || t == 3 || !F(0xF62D64, bool (*)(Obj, int, void *))(cont, t, NULL)) continue;
                 rig_log("ui: story event: popup %d closed so the event shows", t);
                 F(0xF62A88, void (*)(Obj, int, void *))(cont, t, NULL);
             }
@@ -1545,7 +1553,7 @@ static void result_readonly_frame(void) {
         /* layout v2 §5e: a stock TextBox pill (420x30, Lora 16) inside the window, on the rule under the title. The
            view's own rect is the whole screen: anchor to the "Member(n/m)" text (+0x50), centred 19 units above
            its top (1512x982: title 255-305, rule 325, Member pill 340-362) */
-        Obj mt = AT(v, 0x50, Obj), par = u_alive(mt) ? u_tr(mt) : u_tr(v);
+        Obj mt = ATF(v, "Refactor.UI", "DungeonResultView", "_unitCountText", 0x50, Obj), par = u_alive(mt) ? u_tr(mt) : u_tr(v);
         pill = img_make(par, sprite_get(SP_TEXTBOX), 420, 30);
         if (pill) {
             Obj rt = u_tr(pill);
@@ -1584,7 +1592,7 @@ static void result_frame(void) {
         mp_session *s = sess();
         if (s && mp_popup_pause(s, MP_PAUSE_POPUP_TIMELOCK, 0)) rig_log("ui: return screen pause hold released");
     }
-    if (story_held && !popup_active(22) && !result_open) story_pause(0);
+    if (story_held && !popup_active(pop_type(22)) && !result_open) story_pause(0);
     result_readonly_frame();
 }
 /* PopUpUI_Base.Set/UnsetTimeLock: level-up and trade never pause anyone in multiplayer; the Esc menu
@@ -1615,7 +1623,7 @@ static int levelup_order(mp_session *s, int player, const uint8_t guid[16], cons
     int32_t map; memcpy(&map, a + 16, 4);
     Obj unit = ord_debug_find_entity(map, guid), bld = ord_debug_find_entity(map, a);
     void *k = ord_debug_class("Refactor.Main.Event", "InteractBuildingRequested");
-    Obj eq = AT(mf, 0x48, Obj);
+    Obj eq = ATF(mf, "Refactor.Main", "MainFlow", "_eventQueue", 0x48, Obj);
     rig_log("ui: debug level-up: unit %p building %p class %p queue %p", unit, bld, k, eq);
     if (!unit || !bld || !k || !eq) return -1;
     Obj ev = F(0x6F96CC, Obj (*)(void *))(k);
@@ -1648,7 +1656,7 @@ static int debug_pickup_order(mp_session *s, int player, const uint8_t guid[16],
     int32_t map; memcpy(&map, a, 4);
     Obj unit = ord_debug_find_entity(map, guid), item = ord_debug_find_entity(map, a + 4);
     void *k = ord_debug_class("Refactor.Main.Event", "PickUpItemRequested");
-    Obj eq = AT(mf, 0x48, Obj);
+    Obj eq = ATF(mf, "Refactor.Main", "MainFlow", "_eventQueue", 0x48, Obj);
     rig_log("ui: debug pick-up: unit %p item %p (%s) by player %d", unit, item, item ? cls_name(item) : "-", player);
     if (!unit || !item || !k || !eq) return -1;
     Obj ev = F(0x6F96CC, Obj (*)(void *))(k);
@@ -1703,7 +1711,7 @@ static int debug_event_order(mp_session *s, int player, const uint8_t guid[16], 
     (void)s; (void)player; (void)guid;
     if (n < 1 || a[0] + 1 > n || !mf) return -1;
     char key[96]; int l = a[0] < 95 ? a[0] : 95; memcpy(key, a + 1, (size_t)l); key[l] = 0;
-    Obj ep = AT(mf, 0x58, Obj), flow = ep ? AT(ep, 0x30, Obj) : NULL;
+    Obj ep = ATF(mf, "Refactor.Main", "MainFlow", "_eventProcessor", 0x58, Obj), flow = ep ? AT(ep, 0x30, Obj) : NULL;
     if (!flow) return -1;
     bool ok = F(0xCEA620, bool (*)(Obj, Obj, void *))(flow, u_str(key), NULL);
     rig_log("ui: debug story event %s started: %d", key, ok);
@@ -1851,7 +1859,7 @@ char *ui_exec(const char *cmd, const char *line) {
         Buf b = {0}; bput(&b, "{\"ok\":true,\"pop\":{\"have\":%d,\"cap\":%d,\"pool\":%d,\"mode\":%d,\"clan\":%d,\"base\":%d,\"gold\":%d,\"own\":%d,\"hud\":\"%s\"},",
                           ph, pc_, pp, pm, cl ? AT(cl, 0x38, int32_t) : -1, cl ? AT(cl, 0x3C, int32_t) : -1, cl ? AT(cl, 0x2C, int32_t) : -1, cli() ? dsnet_owned_count(cli(), me()) : -1, hud);
         bput(&b, "\"rc\":%d,\"active\":%d,\"recruit\":%d,\"node\":%u,\"story_node\":%u,\"decided\":%d,\"chooser\":%d,\"rule\":%d,\"choices\":%d,\"votes\":%d}",
-                          rc, popup_active(22), popup_active(8), ev_node, story.node, story.decided, ev_chooser(), ev_rule(), cur ? AT(cur, 0x18, int32_t) : -1,
+                          rc, popup_active(pop_type(22)), popup_active(8), ev_node, story.node, story.decided, ev_chooser(), ev_rule(), cur ? AT(cur, 0x18, int32_t) : -1,
                           ui_story_votes_in(&story, 0xFFFFFFFFu));
         return b.p;
     }
@@ -2142,7 +2150,7 @@ static void story_frame(void) {
     if (story.node && story.decided < 0 && ui_story_recheck(&story, p.present) >= 0 && dsnet_is_host(mp_client(s))) {
         story_click = story.decided; story_click_node = story.node;   /* a voter left */
     }
-    if (story_next_pause && !popup_active(22)) story_next_pause = 0;   /* the event ended: no re-pause for a later one */
+    if (story_next_pause && !popup_active(pop_type(22))) story_next_pause = 0;   /* the event ended: no re-pause for a later one */
     if (story_release && story_click < 0) {                  /* (the host first sends the choice, then lifts its pause) */
         story_release = 0;
         int n = 0; for (int k = 0; k < 8; k++) n += mp_popup_pause(s, MP_PAUSE_ESSENTIAL_POPUP, 0);
@@ -2152,7 +2160,7 @@ static void story_frame(void) {
     }
     /* lan_v10: every rule: after the timeout the host sends the close (never waiting on someone who cannot answer) */
     if (ev_node != ev_open_node) { ev_open_node = ev_node; ev_open_t = now_s(); }
-    if (dsnet_is_host(mp_client(s)) && ev_node && popup_active(22) && !(story.node == ev_node && (story.decided >= 0 || story.handover)) && ev_close_sent != ev_node
+    if (dsnet_is_host(mp_client(s)) && ev_node && popup_active(pop_type(22)) && !(story.node == ev_node && (story.decided >= 0 || story.handover)) && ev_close_sent != ev_node
         && ev_chooser() != 0 && now_s() - ev_open_t > UI_STORY_TIMEOUT_S) {
         uint8_t a[4] = { (uint8_t)ev_node, (uint8_t)(ev_node >> 8), (uint8_t)(ev_node >> 16), (uint8_t)(ev_node >> 24) }; static const uint8_t zero[16];
         ev_close_sent = ev_node;
@@ -2168,7 +2176,7 @@ static void story_frame(void) {
             Obj cur = AT(v, 0x68, Obj), items = cur ? AT(cur, 0x10, Obj) : NULL;
             Obj key = items && story_click < AT(cur, 0x18, int32_t) ? AT(items, 0x20 + 8 * story_click, Obj) : NULL;
             void *k = ord_debug_class ? ord_debug_class("Refactor.Main.Event", "SelectChoiceRequested") : NULL;
-            Obj disp = mf ? AT(mf, 0x68, Obj) : NULL;
+            Obj disp = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_inputDispatcher", 0x68, Obj) : NULL;
             char ks[96] = ""; str_utf8(key, ks, sizeof ks);
             if (k && key && disp) {
                 Obj ev = F(0x6F96CC, Obj (*)(void *))(k);
@@ -2194,7 +2202,7 @@ static char *ui_result_cmd(const char *line) {
     if (!strcmp(act, "return") || !strcmp(act, "godown")) {
         static uintptr_t h_rv;
         Obj v = find_view(&h_rv, "Refactor.UI", "DungeonResultView");
-        Obj btn = v ? AT(v, !strcmp(act, "return") ? 0x58 : 0x68, Obj) : NULL;
+        Obj btn = v ? (!strcmp(act, "return") ? ATF(v, "Refactor.UI", "DungeonResultView", "_btnReturn", 0x58, Obj) : ATF(v, "Refactor.UI", "DungeonResultView", "_btnGoDown", 0x68, Obj)) : NULL;
         Obj ev = btn ? AT(btn, 0x100, Obj) : NULL;
         if (ev) F(0x51171F4, void (*)(Obj, void *))(ev, NULL); else rc = -1;
     } else if (!strcmp(act, "confirm")) {
@@ -2206,7 +2214,7 @@ static char *ui_result_cmd(const char *line) {
     if (strcmp(act, "state")) {
         static uintptr_t h_rv2;
         Obj rv = find_view(&h_rv2, "Refactor.UI", "DungeonResultView");
-        rig_log("ui: ui_result %s: result view %p stage %d", act, rv, rv ? AT(rv, 0x98, int32_t) : -1);
+        rig_log("ui: ui_result %s: result view %p stage %d", act, rv, rv ? ATF(rv, "Refactor.UI", "DungeonResultView", "_confirmationStage", 0x98, int32_t) : -1);
     }
     bput(&b, "{\"ok\":%s,\"rc\":%d,\"open\":%d,\"active\":%d,\"chooser\":%d,\"me\":%d,\"story_held\":%d}", rc ? "false" : "true", rc,
          result_open, popup_active(3), result_chooser, me(), story_held);
@@ -2390,7 +2398,7 @@ static void obj_text(Obj t, const char *txt) {             /* plist_set for a te
     str_utf8(tmp_get(t), cur, sizeof cur);
     if (!strcmp(cur, txt)) return;
     tmp_set(t, txt);
-    if (!strcmp(cls_name(t), "DASText")) F(0x6F95C8, void (*)(Obj, void **, Obj))(t, (void **)((char *)t + 0x7D0), u_str(txt));
+    if (!strcmp(cls_name(t), "DASText")) F(0x6F95C8, void (*)(Obj, void **, Obj))(t, (void **)((char *)t + RFO("Refactor.UI", "DASText", "_text", 0x7D0)), u_str(txt));
 }
 static uintptr_t h_band, h_arrow;                            /* (probes: header background / collapse button) */
 static const char *pl_dot = "•";
@@ -3367,7 +3375,7 @@ static void (*o_eg_apply)(Obj, void *);
 static int ol_find(Obj eg) { for (int i = 0; i < ol_n; i++) if (ol[i].eg == eg) return i; return -1; }
 static void hk_eg_apply(Obj eg, void *mi) {
     int k = ol_n && eg ? ol_find(eg) : -1;
-    if (k >= 0 && AT(eg, 0x34, float) < 0.5f) { AT(eg, 0x34, float) = 1; AT(eg, 0x38, GCol) = ol[k].c; }
+    if (k >= 0 && ATF(eg, "Refactor.View", "EntityGraphic", "_outlineAlpha", 0x34, float) < 0.5f) { ATF(eg, "Refactor.View", "EntityGraphic", "_outlineAlpha", 0x34, float) = 1; ATF(eg, "Refactor.View", "EntityGraphic", "_outlineColor", 0x38, GCol) = ol[k].c; }
     o_eg_apply(eg, mi);
 }
 static void ol_set(Obj eg, int on_, GCol c) {
@@ -3376,11 +3384,11 @@ static void ol_set(Obj eg, int on_, GCol c) {
     if (!on_) {
         if (k < 0) return;
         u_gc_free(ol[k].h); ol[k] = ol[--ol_n];
-        AT(eg, 0x34, float) = 0; if (o_eg_apply) o_eg_apply(eg, NULL);
+        ATF(eg, "Refactor.View", "EntityGraphic", "_outlineAlpha", 0x34, float) = 0; if (o_eg_apply) o_eg_apply(eg, NULL);
         return;
     }
     if (k < 0) { if (ol_n == MAX_OL) return; k = ol_n++; ol[k].eg = eg; ol[k].h = u_gc_new(eg); }
-    ol[k].c = c; AT(eg, 0x34, float) = 1; AT(eg, 0x38, GCol) = c;
+    ol[k].c = c; ATF(eg, "Refactor.View", "EntityGraphic", "_outlineAlpha", 0x34, float) = 1; ATF(eg, "Refactor.View", "EntityGraphic", "_outlineColor", 0x38, GCol) = c;
     if (o_eg_apply) o_eg_apply(eg, NULL);
 }
 static int sel_friend_of(const uint8_t g[16]);
@@ -3528,7 +3536,7 @@ static char *ui_view_cmd(void) {
     { Obj v = u_gc_get(h_sysmenu), sb = u_alive(v) ? AT(v, 0x50, Obj) : NULL, tt = u_alive(sb) ? AT(sb, 0x28, Obj) : NULL;
       str_utf8(u_alive(tt) ? tmp_get(tt) : NULL, t, sizeof t); bput(&b, ",\"esc_save\":"); bstr(&b, t);
       Obj tf = u_alive(v) ? AT(v, 0x58, Obj) : NULL;                  /* TooltipFeedback._simpleText +0x38 */
-      str_utf8(u_alive(tf) ? AT(tf, 0x38, Obj) : NULL, t, sizeof t); bput(&b, ",\"esc_save_tip\":"); bstr(&b, t);
+      str_utf8(u_alive(tf) ? ATF(tf, "Refactor.UI.Util", "TooltipFeedback", "_simpleText", 0x38, Obj) : NULL, t, sizeof t); bput(&b, ",\"esc_save_tip\":"); bstr(&b, t);
       bput(&b, ",\"esc_save_off\":%d,\"esc_save_faded\":%d,\"esc_open\":%d", esc_dis.n, esc_dis.ng, u_alive(v) ? u_go_active_self(u_go(v)) : 0); }
     bput(&b, ",\"holds_cleared\":%d,\"pause_text\":", holds_cleared); bstr(&b, pause_text);
     bput(&b, ",\"floor\":%d", cur_floor());
@@ -3743,12 +3751,12 @@ static void mapchange_frame(void) {
           rig_log("ui: agreed map change ended with no map change: orders and holds released"); map_changing = 0; pending = 1; } }
     if (!pending || (trn_flow_busy && trn_flow_busy())) return;
     pending = 0;
-    if (popup_active(22) || result_open) { rig_log("ui: map change done, a story popup / return screen is open: holds kept"); return; }
+    if (popup_active(pop_type(22)) || result_open) { rig_log("ui: map change done, a story popup / return screen is open: holds kept"); return; }
     mp_session *s = sess();
     static const int reasons[] = { MP_PAUSE_ESSENTIAL_POPUP, MP_PAUSE_POPUP_TIMELOCK, MP_PAUSE_CONSECRATION };
     int votes = 0;
     for (int r = 0; r < 3; r++) for (int k = 0; k < 16; k++) votes += mp_popup_pause(s, reasons[r], 0);
-    Obj sp = mf ? AT(mf, 0xD8, Obj) : NULL, gs = sp ? AT(sp, 0x10, Obj) : NULL;      /* GameSpeedSetting */
+    Obj sp = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignSetting", 0xD8, Obj) : NULL, gs = sp ? AT(sp, 0x10, Obj) : NULL;      /* GameSpeedSetting */
     for (int r = 0; gs && r < 3; r++) F(0xD249BC, bool (*)(Obj, int, void *))(gs, reasons[r], NULL);   /* RemovePauseReason */
     if (votes) holds_cleared++;
     rig_log("ui: map change done (map %d floor %d): local popup holds released%s", m, cur_floor(), votes ? " (a pause vote was lifted)" : "");
@@ -4060,7 +4068,7 @@ static uint32_t followers[UI_MAX_PLAYERS];                   /* bit per follower
 static int follow_target = -1, cam_new; static float cam_x, cam_y, cam_o;
 static uintptr_t h_vbox, h_vtitle, h_vtext, h_vbtn_b[3], h_vbtn_bg[3], h_vbtn_t[3];
 static int viewer_on, viewer_leader = -1;
-static Obj cam_setting(void) { Obj cs = mf ? AT(mf, 0xD8, Obj) : NULL; return cs ? AT(cs, 0x18, Obj) : NULL; }   /* CampaignSettingContainer.CameraSetting */
+static Obj cam_setting(void) { Obj cs = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignSetting", 0xD8, Obj) : NULL; return cs ? AT(cs, 0x18, Obj) : NULL; }   /* CampaignSettingContainer.CameraSetting */
 static int follow_order(mp_session *s, int player, const uint8_t guid[16], const uint8_t *a, uint16_t n) {
     (void)s; (void)guid;
     if (n < 2 || a[0] >= UI_MAX_PLAYERS || player < 0 || player >= UI_MAX_PLAYERS) return -1;
@@ -4381,7 +4389,7 @@ static void marks_api(void) {
 }
 int pvp_peer_hidden(int slot) __attribute__((weak_import));   /* pvp_game.c (E5): an opponent in a PvP match */
 static int peer_hidden(int pl) { return pvp_peer_hidden && pvp_peer_hidden(pl); }
-#define SFX_PING 233                                         /* SFXEnum UI_Alert_Tutorial: a stock UI notice sound */
+#define SFX_PING (rig_is_ref_build() ? 233 : 236)            /* SFXEnum UI_Alert_Tutorial: 233 on 25846389, 236 on 27316807 */
 static ui_pings pings; static ui_spam ping_spam; static int ping_next_id; static uint32_t ping_mute;   /* mute: bit per slot */
 static double ping_sound_t[UI_MAX_PLAYERS], ping_cycle_t; static int ping_cycle_k;
 static uintptr_t h_mlayer, h_pring[UI_PING_MAX], h_prip[UI_PING_MAX], h_ppin[UI_PING_MAX], h_pname[UI_PING_MAX], h_parrow[UI_PING_MAX], h_ppinbg[UI_PING_MAX], h_parrowt[UI_PING_MAX];
@@ -4418,7 +4426,7 @@ static void ping_sound(int owner) {
     settings_load();
     if (!uiset.ping_sound || owner < 0 || owner >= UI_MAX_PLAYERS || now_s() - ping_sound_t[owner] < 1.5) return;   /* 2.4: one per sender per 1.5 s */
     ping_sound_t[owner] = now_s();
-    static uintptr_t h_sm; Obj sm = find_view(&h_sm, "Refactor.Sound", "SoundManager"), hd = sm ? AT(sm, 0x58, Obj) : NULL;   /* _uiOneTimeSFXSoundHandler */
+    static uintptr_t h_sm; Obj sm = find_view(&h_sm, "Refactor.Sound", "SoundManager"), hd = sm ? ATF(sm, "Refactor.Sound", "SoundManager", "_uiOneTimeSFXSoundHandler", 0x58, Obj) : NULL;   /* _uiOneTimeSFXSoundHandler */
     if (u_alive(hd)) F(0x8877B0, void (*)(Obj, int, void *))(hd, SFX_PING, NULL);    /* OneTimeSFXSoundHandler.PlayUISFX */
 }
 static void ping_chat_line(int owner, int slot) {
@@ -4920,7 +4928,7 @@ static char *selshow_exec(const char *line) {
     for (int i = 0; i < sel_ndrawn; i++) { char t[40]; Guid gg; memcpy(&gg, sel_drawn[i].g, 16); guid_str(gg, t);
         Obj r = u_gc_get(h_snm[i]); int gl = -1; GCol gc = {0, 0, 0, 0};
         for (int q = 0; q < MAX_UO; q++) { Obj h = u_gc_get(uo[q].hud); Obj e = h ? AT(h, 0x118, Obj) : NULL; Obj eg = u_gc_get(uo[q].eg);
-            if (is_unit(e) && !memcmp((char *)e + UNIT_GUID, sel_drawn[i].g, 16) && u_alive(eg)) { gl = AT(eg, 0x34, float) > 0.5f; gc = AT(eg, 0x38, GCol); } }
+            if (is_unit(e) && !memcmp((char *)e + UNIT_GUID, sel_drawn[i].g, 16) && u_alive(eg)) { gl = ATF(eg, "Refactor.View", "EntityGraphic", "_outlineAlpha", 0x34, float) > 0.5f; gc = ATF(eg, "Refactor.View", "EntityGraphic", "_outlineColor", 0x38, GCol); } }
         bput(&b, "%s{\"player\":%d,\"unit\":\"%s\",\"x\":%.0f,\"y\":%.0f,\"tag\":%d,\"glow\":%d,\"glow_rgb\":[%.2f,%.2f,%.2f],\"want\":\"%s\"}", i ? "," : "", sel_drawn[i].player, t, sel_drawn[i].sx, sel_drawn[i].sy,
              u_alive(r) ? (int)F(0x50F3724, bool (*)(Obj, void *))(u_go(r), NULL) : 0, gl, gc.r, gc.g, gc.b, ui_player_color(sel_drawn[i].player)); }
     bput(&b, "]}");
@@ -5988,7 +5996,7 @@ static void tips_frame(void) {
     if (status_agree)
         tip_at(u_gc_get(h_pl[PL_STATUS]), TR("Speed Request"), TR("Fast speed needs every player. Press >> to agree."));
     { Obj ev = u_gc_get(h_ev_view);
-      if (ev_node && u_alive(ev) && popup_active(22))
+      if (ev_node && u_alive(ev) && popup_active(pop_type(22)))
           tip_at(AT(ev, 0x40, Obj), TR("Event Choice"), TR("Who answers this event, from the host's Event Choices rule. In a vote, the host breaks a tie.")); }
     if (result_open && result_chooser != me()) {
         ui_player_label(&p, result_chooser, nm);
@@ -6032,9 +6040,9 @@ static char *ui_tip_where_cmd(void) {
    _alivePlayerUnits +0x28, _disabledUnits +0x30; List<T>: items +0x10, size +0x18) */
 static char *ui_players_lists_cmd(const char *line) {
     double dm = 1; jnum(line, "map", &dm);
-    Obj rc = mf ? AT(mf, 0xD0, Obj) : NULL;
+    Obj rc = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_runtimeData", 0xD0, Obj) : NULL;
     Obj rd = rc ? F(0xD2BD44, Obj (*)(Obj, int, void *))(rc, (int)dm, NULL) : NULL;
-    Obj ph = rd ? AT(rd, 0x68, Obj) : NULL;
+    Obj ph = rd ? ATF(rd, "Refactor.Runtime", "RuntimeMapData", "_player", 0x68, Obj) : NULL;
     Buf b = {0}; bput(&b, "{\"ok\":true,\"reader\":%d,\"handler\":%d", rd != NULL, ph != NULL);
     static const char *nm[3] = { "total", "alive", "disabled" };
     for (int k = 0; ph && k < 3; k++) {

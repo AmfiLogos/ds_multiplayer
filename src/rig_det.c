@@ -517,7 +517,7 @@ static Order orders[4096]; static int norders;
 int rig_order_move(Guid g, int x, int y) {
     int map = cur_map();
     Obj u = find_unit(map, g);
-    Obj tfh = (u && mf) ? dict_int_get(AT(mf, 0x140, Obj), map) : NULL;
+    Obj tfh = (u && mf) ? dict_int_get(ATF(mf, "Refactor.Main", "MainFlow", "_tickFlowHandlers", 0x140, Obj), map) : NULL;
     if (!tfh) return -1;
     uint64_t cell = (uint32_t)x | ((uint64_t)(uint32_t)y << 32);
     Obj task = obj_new(TI_MOVETASK);
@@ -542,7 +542,7 @@ static void inject_orders(int64_t t) {
 /* ---------------------------------------------------------------- one sim cycle = one world tick */
 static int runnable(void) {
     Obj c = cdc();
-    return mf && AT(mf, 0x188, bool) && scene() == 2 && c && AT(c, 0x10, int32_t) != -1 && !busy();
+    return mf && ATF(mf, "Refactor.Main", "MainFlow", "_bootReady", 0x188, bool) && scene() == 2 && c && AT(c, 0x10, int32_t) != -1 && !busy();
 }
 
 /* every entity position and every unit's hp/energy/task, for one tick (desync hunting) */
@@ -594,7 +594,7 @@ static void sim_cycle_body(void) {
     F(VA_EQ_ADD, void (*)(Obj, Obj, void *))(AT(mf, 0x48, Obj), ev, NULL);
     o_eq(AT(mf, 0x48, Obj), NULL);
     o_ep(AT(mf, 0x58, Obj), NULL);
-    Obj flows = AT(mf, 0x138, Obj);
+    Obj flows = ATF(mf, "Refactor.Main", "MainFlow", "_mapFlows", 0x138, Obj);
     Obj f0 = dict_int_get(flows, 0), f1 = dict_int_get(flows, 1);
     if (f0) o_tf(f0, NULL);
     if (f1) o_tf(f1, NULL);
@@ -648,7 +648,7 @@ int rig_det_frame(void *mainflow) {
     Obj th = (locked && mf) ? AT(mf, 0x40, Obj) : NULL;
     int64_t tick_before = th ? AT(th, 0x38, int64_t) : 0;
     if (th) AT(th, 0x30, int64_t) = tick_before;
-    if (mp_game_active() && mf && AT(mf, 0x188, bool) && (scene() == 1 || scene() == 2)) {
+    if (mp_game_active() && mf && ATF(mf, "Refactor.Main", "MainFlow", "_bootReady", 0x188, bool) && (scene() == 1 || scene() == 2)) {
         /* multiplayer: dsnet paces the steps. Title screen too (join, save transfer); not during boot,
            when a host save could not be loaded yet. */
         mp_game_frame();
@@ -707,8 +707,8 @@ void rig_det_disarm(void) {
    they are re-seeded from (session seed, campaign tick), the same on every peer. */
 static Obj persistent_random(int i) {
     if (!mf) return NULL;
-    if (i < 2) { Obj tf = dict_int_get(AT(mf, 0x138, Obj), i); Obj ws = tf ? AT(tf, 0x30, Obj) : NULL; return ws ? AT(ws, 0x68, Obj) : NULL; }
-    if (i == 2) { Obj hs = AT(mf, 0xE8, Obj); Obj eh = hs ? AT(hs, 0x48, Obj) : NULL; return eh ? AT(eh, 0x60, Obj) : NULL; }
+    if (i < 2) { Obj tf = dict_int_get(ATF(mf, "Refactor.Main", "MainFlow", "_mapFlows", 0x138, Obj), i); Obj ws = tf ? ATF(tf, "Refactor.Tick", "TickFlow", "_weatherSystem", 0x30, Obj) : NULL; return ws ? AT(ws, 0x68, Obj) : NULL; }
+    if (i == 2) { Obj hs = ATF(mf, "Refactor.Main", "MainFlow", "_campaignHelperSet", 0xE8, Obj); Obj eh = hs ? AT(hs, 0x48, Obj) : NULL; return eh ? AT(eh, 0x60, Obj) : NULL; }
     Obj k = md(0x66506C8); Obj sf = k ? AT(k, 0xB8, Obj) : NULL; return sf ? AT(sf, 0x0, Obj) : NULL;   /* ItemDropSelector.Random */
 }
 static void reseed_persistent_randoms(void) {
@@ -723,7 +723,7 @@ static void reseed_persistent_randoms(void) {
 /* weather timers + the state of those Random objects, for the fingerprint */
 uint64_t rig_det_extra_hash(uint64_t h) {
     for (int i = 0; i < 2; i++) {
-        Obj tf = mf ? dict_int_get(AT(mf, 0x138, Obj), i) : NULL; Obj ws = tf ? AT(tf, 0x30, Obj) : NULL;
+        Obj tf = mf ? dict_int_get(ATF(mf, "Refactor.Main", "MainFlow", "_mapFlows", 0x138, Obj), i) : NULL; Obj ws = tf ? ATF(tf, "Refactor.Tick", "TickFlow", "_weatherSystem", 0x30, Obj) : NULL;
         if (ws) { h = fnv(h, (char *)ws + 0x40, 16); }        /* _dungeonWeatherChangeMin, _baseWeatherChangeMin */
     }
     for (int i = 0; i < 4; i++) {
@@ -857,7 +857,7 @@ static Obj status_comp(Obj u) {
     Obj sr = F(0x185FEDC, Obj (*)(Obj, void *))(u, md(0x6691B40));     /* GetComponent<StatusReader> */
     return sr ? AT(sr, 0x10, Obj) : NULL;
 }
-static Obj weather_sys(int i) { Obj tf = mf ? dict_int_get(AT(mf, 0x138, Obj), i) : NULL; return tf ? AT(tf, 0x30, Obj) : NULL; }
+static Obj weather_sys(int i) { Obj tf = mf ? dict_int_get(ATF(mf, "Refactor.Main", "MainFlow", "_mapFlows", 0x138, Obj), i) : NULL; return tf ? ATF(tf, "Refactor.Tick", "TickFlow", "_weatherSystem", 0x30, Obj) : NULL; }
 
 size_t rig_snap_build(uint8_t **out) {
     SBuf b = { 0 };
@@ -1227,12 +1227,19 @@ uint64_t rig_deep_hash(void) {
                 for (int k = 0; k < 3; k++) h = dict_int_float_hash(h, AT(sc, 0x30 + 8 * k, Obj));
             }
             Obj sk = comp_of(u, 0x6691B38);                                  /* SkillComponent */
-            if (sk) { h = dict_str_float_hash(h, AT(sk, 0x38, Obj)); h = dict_str_float_hash(h, AT(sk, 0x40, Obj)); h = fnv(h, (char *)sk + 0x60, 16); }
+            if (sk) {
+                h = dict_str_float_hash(h, AT(sk, 0x38, Obj));
+                h = dict_str_float_hash(h, AT(sk, 0x40, Obj));
+                /* 27316807 removed _globalCooldownValue/_changeEquipCooldownValue at +0x68 and moved _usingSkill ref there; hash only the float fields */
+                h = fnv(h, (char *)sk + RFO("Refactor.Component", "SkillComponent", "_globalCooldown", 0x60), rig_is_ref_build() ? 16 : 8);
+            }
             Obj af = comp_of(u, 0x6691AF0);                                  /* AffecterComponent: active affecter keys */
             if (af) {
                 Obj d = AT(af, 0x18, Obj); Obj de = d ? AT(d, 0x18, Obj) : NULL; int dn = d ? AT(d, 0x20, int32_t) : 0;
-                for (int k = 0; de && k < dn; k++) {                         /* Dictionary<string, AffecterHolder struct>: 40-byte entries */
-                    char *q = (char *)de + 0x20 + k * 40;
+                /* AffecterHolder grew 0x18 -> 0x28 in 27316807 (added Guid SourceGuid @+0x14): Entry stride 40 -> 56 */
+                int af_stride = rig_is_ref_build() ? 40 : (RFO_OPT("Refactor.Component", "AffecterHolder", "SourceGuid") >= 0 ? 56 : 40);
+                for (int k = 0; de && k < dn; k++) {                         /* Dictionary<string, AffecterHolder struct> */
+                    char *q = (char *)de + 0x20 + k * af_stride;
                     if (*(int32_t *)q < 0) continue;
                     uint32_t s = str_hash(*(Obj *)(q + 8)); h = fnv(h, &s, 4); h = fnv(h, q + 24, 12);   /* key, Stack, Duration, InitialDuration */
                 }
@@ -1339,7 +1346,7 @@ char *rig_det_exec(const char *cmd, const char *line) {
     if (!strcmp(cmd, "det_weather")) {                    /* weather timers (WeatherSystem per map) */
         Buf b = {0}; bput(&b, "{\"ok\":true,\"tick\":%lld", (long long)tick());
         for (int i = 0; i < 2; i++) {
-            Obj tf = mf ? dict_int_get(AT(mf, 0x138, Obj), i) : NULL; Obj ws = tf ? AT(tf, 0x30, Obj) : NULL;
+            Obj tf = mf ? dict_int_get(ATF(mf, "Refactor.Main", "MainFlow", "_mapFlows", 0x138, Obj), i) : NULL; Obj ws = tf ? ATF(tf, "Refactor.Tick", "TickFlow", "_weatherSystem", 0x30, Obj) : NULL;
             if (ws) bput(&b, ",\"map%d\":{\"dungeon_change_min\":%lld,\"base_change_min\":%lld}", i, (long long)AT(ws, 0x40, int64_t), (long long)AT(ws, 0x48, int64_t));
         }
         return ok_json(&b);

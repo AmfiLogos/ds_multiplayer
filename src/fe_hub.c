@@ -183,7 +183,7 @@ static void hub_file_drop(const char *why) {
         snprintf(q, sizeof q, "%s/hub_built.json", d); kept = !rename(p, q);
     }
     if (!kept) unlink(p);
-    Obj ld = mf ? AT(mf, 0x180, Obj) : NULL;                             /* the save list's header cache forgets it */
+    Obj ld = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignSaveLoader", 0x180, Obj) : NULL; /* the save list's header cache forgets it */
     if (ld) F(0x812AB8, void (*)(Obj, void *))(ld, NULL);                /* CampaignSaveLoader.TryRefreshSave */
     rig_log("fe hub: %s.json %s (%s)", HUB_SAVE_NAME, kept ? "moved to data/fe/hub_built.json (test copy)" : "deleted", why);
 }

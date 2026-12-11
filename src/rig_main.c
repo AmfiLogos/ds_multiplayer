@@ -45,6 +45,7 @@ void rig_log(const char *fmt, ...) {
    Mach-O segments (or optional named rows cave_lo/cave_hi/slot_lo/slot_hi/image_end in rva/<build>_mac.tsv). */
 static const RigBuildDesc RIG_BUILDS[] = {
     { RIG_BUILD, RIG_GA_UUID, RIG_CAVE_LO, RIG_CAVE_HI, RIG_SLOT_LO, RIG_SLOT_HI, 0 },
+    { "27316807", "C717376C-518E-3DBA-9405-3560978CC671", 0, 0, 0, 0, 0 },
     /* Add additional Mac builds here: { "<build>", "<arm64 LC_UUID>", 0, 0, 0, 0, 0 }, */
 };
 

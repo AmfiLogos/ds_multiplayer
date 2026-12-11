@@ -101,7 +101,7 @@ static char *c_inject(const char *line) {
             SETREF(o, f, e);
         } else return err_json("bad field kind");
     }
-    Obj disp = AT(mf, 0x68, Obj);
+    Obj disp = ATF(mf, "Refactor.Main", "MainFlow", "_inputDispatcher", 0x68, Obj);
     F(0xD3BAA4, void (*)(Obj, Obj, void *))(disp, o, NULL);     /* InputDispatcher.<Update>b__8_0 (hooked) */
     char x[160]; snprintf(x, sizeof x, "\"class\":\"%s\",\"queued_orders\":%d,\"tick\":%lld", ord_debug_class_name(o), qn, (long long)tick());
     return ok_json(x);
@@ -136,7 +136,9 @@ static char *c_stats(void) {
  * {"n":1,"type0":2,"user0":g,"target0":g,"item0":g,"input0":0,"task0":0,"possible0":1} ; n 0 = empty option */
 static char *c_hover(const char *line) {
     double dn = 0; jnum(line, "n", &dn); int n = (int)dn;
-    Obj pc = AT(AT(mf, 0x50, Obj), 0x38, Obj); Obj ioc = AT(pc, 0x40, Obj);
+    Obj eh = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_eventHandler", 0x50, Obj) : NULL;
+    Obj pc = eh ? ATF(eh, "Refactor.Main.Event", "EventHandler", "<PlayerControlEventHandler>k__BackingField", 0x38, Obj) : NULL;
+    Obj ioc = pc ? ATF(pc, "Refactor.Main.Event", "PlayerControlEventHandler", "_interactionOptionControl", 0x40, Obj) : NULL;
     void *icls = ord_debug_class("Refactor.Control", "Interaction");
     if (!ioc || !icls) return err_json("no InteractionOptionControl / Interaction class");
     Obj list = obj_new(0x6645A50);                                   /* List<Interaction> */
@@ -182,22 +184,28 @@ static char *c_read(const char *line) {
     Obj u = ord_debug_find_entity(cur_map(), (const uint8_t *)&g);
     if (!u) return err_json("unit not found");
     Buf b = {0}; bput(&b, "{\"ok\":true");
-    Obj r = AT(u, 0x40, Obj); Obj info = r ? AT(r, 0x10, Obj) : NULL;          /* EntityInfoComponent */
-    if (info) bput(&b, ",\"behaviour\":%d", AT(info, 0x20, int32_t));
-    Obj pudc = AT(cdc(), 0x48, Obj); Obj qsc = pudc ? AT(pudc, 0x20, Obj) : NULL; Obj d = qsc ? AT(qsc, 0x10, Obj) : NULL;
+    Obj r = ATF(u, "Refactor", "UnitEntity", "_info", 0x40, Obj);
+    Obj info = r ? ATF(r, "Refactor", "EntityInfoReader", "<Ref>k__BackingField", 0x10, Obj) : NULL;          /* EntityInfoComponent */
+    if (info) bput(&b, ",\"behaviour\":%d", ATF(info, "Refactor.Component", "EntityInfoComponent", "_behaviourOption", 0x20, int32_t));
+    Obj c0 = cdc();
+    Obj pudc = c0 ? ATF(c0, "Refactor.Main", "CampaignDataContainer", "PlayerUnitDataContainer", 0x48, Obj) : NULL;
+    Obj qsc = pudc ? ATF(pudc, "Refactor.Main", "PlayerUnitDataContainer", "_unitQuickSlot", 0x20, Obj) : NULL;
+    Obj d = qsc ? ATF(qsc, "Refactor.Main", "UnitQuickSlotContainer", "_unitQuickSlot", 0x10, Obj) : NULL;
     bput(&b, ",\"quick\":[");
     if (d) {
         Obj ent = AT(d, 0x18, Obj); int n = AT(d, 0x20, int32_t);
         for (int i = 0; ent && i < n; i++) {
             char *e = (char *)ent + 0x20 + i * 0x20;
             if (*(int32_t *)e < 0 || memcmp(e + 8, &g, 16)) continue;
-            Obj q = *(Obj *)(e + 0x18); Obj arr = q ? AT(q, 0x10, Obj) : NULL;
+            Obj q = *(Obj *)(e + 0x18);
+            Obj arr = q ? ATF(q, "Refactor.Main", "QuickSlotData", "_quickSlots", 0x10, Obj) : NULL;
             int m = arr ? (int)AT(arr, 0x18, uint64_t) : 0;
             for (int k = 0; k < m; k++) { if (k) bput(&b, ","); put_str(&b, *(Obj *)((char *)arr + 0x20 + k * 8)); }
         }
     }
     bput(&b, "],\"auto\":{");
-    Obj sc = ord_debug_skill_component(u); Obj au = sc ? AT(sc, 0x48, Obj) : NULL;
+    Obj sc = ord_debug_skill_component(u);
+    Obj au = sc ? ATF(sc, "Refactor.Component", "SkillComponent", "_autoUse", 0x48, Obj) : NULL;
     if (au) {
         Obj ent = AT(au, 0x18, Obj); int n = AT(au, 0x20, int32_t), k = 0;
         for (int i = 0; ent && i < n; i++) {
@@ -208,7 +216,7 @@ static char *c_read(const char *line) {
         }
     }
     bput(&b, "},\"cooldowns\":{");
-    Obj cd = sc ? AT(sc, 0x38, Obj) : NULL;
+    Obj cd = sc ? ATF(sc, "Refactor.Component", "SkillComponent", "_cooldowns", 0x38, Obj) : NULL;
     if (cd) {
         Obj ent = AT(cd, 0x18, Obj); int n = AT(cd, 0x20, int32_t), k = 0;
         for (int i = 0; ent && i < n; i++) {
@@ -298,14 +306,14 @@ char *ord_smoke_exec(const char *cmd, const char *line) {
     }
     if (!strcmp(cmd, "ord_party")) {            /* {"guids":"g1,g2"} activate this peer's expedition party (UI state); none = deactivate */
         char gs[1024] = ""; jstr(line, "guids", gs, sizeof gs);
-        Obj ctx = AT(mf, 0x90, Obj);
+        Obj ctx = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_expeditionPlanPartyContext", 0x90, Obj) : NULL;
         if (!ctx) return err_json("no ExpeditionPlanPartyContext");
         Obj l = obj_new(0x66457D8); Obj a = F(0x6F8BA8, Obj (*)(void *, size_t))(md(0x664E200), 32); int n = 0;
         for (char *t = strtok(gs, ","); t && n < 32; t = strtok(NULL, ",")) { Guid g; if (guid_parse(t, &g)) memcpy((char *)a + 0x20 + 16 * n++, &g, 16); }
         SETREF(l, (char *)l + 0x10, a); AT(l, 0x18, int32_t) = n; AT(l, 0x1C, int32_t) = 1;
         if (n) F(0xEDFB68, void (*)(Obj, Obj, void *))(ctx, l, NULL);      /* Activate(IReadOnlyList<Guid>) */
         else F(0xEDFD6C, void (*)(Obj, void *))(ctx, NULL);               /* Deactivate() */
-        char x[64]; snprintf(x, sizeof x, "\"active\":%d,\"n\":%d", AT(ctx, 0x18, uint8_t), n); return ok_json(x);
+        char x[64]; snprintf(x, sizeof x, "\"active\":%d,\"n\":%d", ATF(ctx, "Refactor.UI", "ExpeditionPlanPartyContext", "<IsActive>k__BackingField", 0x18, uint8_t), n); return ok_json(x);
     }
     if (!strcmp(cmd, "ord_save")) {             /* {"name":X}: CampaignSaveLoader.Save -> data/Saves/X.json */
         char nm[128] = "ord_check"; jstr(line, "name", nm, sizeof nm);

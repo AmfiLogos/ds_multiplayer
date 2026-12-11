@@ -35,6 +35,75 @@ static void *icall(const char *name) {
     return resolve(name);
 }
 
+/* Runtime IL2CPP class & field offset lookup (used by RFO / RFO_OPT / RVFO on non-reference builds). */
+void *rig_find_class(const char *ns, const char *cls) {
+    if (!cls || !*cls) return NULL;
+    void *dom = F(0x6F91F4, void *(*)(void))();                         /* il2cpp_domain_get */
+    if (!dom) return NULL;
+    const char *sl = strchr(cls, '/');
+    char base[128];
+    if (sl) {
+        size_t bl = (size_t)(sl - cls);
+        if (bl >= sizeof base) return NULL;
+        memcpy(base, cls, bl); base[bl] = 0;
+    } else snprintf(base, sizeof base, "%s", cls);
+    size_t n = 0;
+    void **as = F(0x6F9200, void **(*)(void *, size_t *))(dom, &n);     /* il2cpp_domain_get_assemblies */
+    void *k = NULL;
+    for (size_t i = 0; as && i < n && !k; i++) {
+        void *img = F(0x6F8BBC, void *(*)(void *))(as[i]);              /* il2cpp_assembly_get_image */
+        if (img) k = F(0x6F8BF4, void *(*)(void *, const char *, const char *))(img, ns ? ns : "", base); /* il2cpp_class_from_name */
+    }
+    while (k && sl) {
+        const char *next = sl + 1, *sl2 = strchr(next, '/');
+        char seg[128];
+        size_t len = sl2 ? (size_t)(sl2 - next) : strlen(next);
+        if (!len || len >= sizeof seg) return NULL;
+        memcpy(seg, next, len); seg[len] = 0;
+        void *it = NULL, *nk, *hit = NULL;
+        while ((nk = F(0x6F8C04, void *(*)(void *, void **))(k, &it))) { /* il2cpp_class_get_nested_types */
+            const char *nm = F(0x6F8C20, const char *(*)(void *))(nk);   /* il2cpp_class_get_name */
+            if (nm && !strcmp(nm, seg)) { hit = nk; break; }
+        }
+        k = hit; sl = sl2;
+    }
+    return k;
+}
+
+int rig_field_off_opt(const char *ns, const char *cls, const char *field) {
+    if (!field || !*field) return -1;
+    void *dom = F(0x6F91F4, void *(*)(void))();                         /* il2cpp_domain_get */
+    if (!dom) return -2;                                                /* il2cpp not ready yet: retry */
+    void *k = rig_find_class(ns, cls);
+    if (!k) return -1;
+    void *f = F(0x6F8C14, void *(*)(void *, const char *))(k, field);   /* il2cpp_class_get_field_from_name */
+    return f ? (int)F(0x6F949C, size_t (*)(void *))(f) : -1;            /* il2cpp_field_get_offset */
+}
+
+int rig_field_off(const char *ns, const char *cls, const char *field, int ref_off) {
+    if (!rig_rv_on) return ref_off;
+    int o = rig_field_off_opt(ns, cls, field);
+    if (o == -2) return -1;                                             /* il2cpp not ready yet */
+    if (o < 0) {
+        rig_log("field_off: %s.%s.%s not found on build %s (fallback %#x)",
+                ns ? ns : "", cls ? cls : "", field ? field : "", rig_game_build(), ref_off);
+        return ref_off;
+    }
+    return o;
+}
+
+int rig_val_field_off(const char *ns, const char *cls, const char *field, int ref_off) {
+    if (!rig_rv_on) return ref_off;
+    int o = rig_field_off_opt(ns, cls, field);
+    if (o == -2) return -1;
+    if (o < 0x10) {
+        rig_log("val_field_off: %s.%s.%s not found on build %s (o=%d, fallback %#x)",
+                ns ? ns : "", cls ? cls : "", field ? field : "", rig_game_build(), o, ref_off);
+        return ref_off;
+    }
+    return o - 0x10;
+}
+
 static void utf16_to_utf8(Obj s, char *out, size_t n) {
     size_t o = 0;
     if (s) {
@@ -90,8 +159,8 @@ static int pos_get(Obj d, Guid g, float *x, float *y) {
 }
 
 /* ---------------------------------------------------------------- game state */
-Obj cdc(void) { return mf ? AT(mf, 0xC8, Obj) : NULL; }
-int scene(void) { return mf ? AT(mf, 0x18C, int32_t) : -1; }
+Obj cdc(void) { return mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignData", 0xC8, Obj) : NULL; }
+int scene(void) { return mf ? ATF(mf, "Refactor.Main", "MainFlow", "_currentScene", 0x18C, int32_t) : -1; }
 int cur_map(void) { Obj c = cdc(); return (scene() == 2 && c) ? AT(c, 0x10, int32_t) : -1; }
 int64_t tick(void) { Obj c = cdc(); Obj t = c ? AT(c, 0xA8, Obj) : NULL; return t ? AT(t, 0x10, int64_t) : -1; }
 Obj units_dict(int map) {
@@ -105,12 +174,12 @@ Obj pos_dict(int map) {
     Obj edc = AT(c, 0x20, Obj); if (!edc) return NULL;
     return dict_int_get(AT(edc, 0x50, Obj), map);
 }
-static Obj speed_setting(void) { Obj s = mf ? AT(mf, 0xD8, Obj) : NULL; return s ? AT(s, 0x10, Obj) : NULL; }
+static Obj speed_setting(void) { Obj s = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignSetting", 0xD8, Obj) : NULL; return s ? AT(s, 0x10, Obj) : NULL; }
 int busy(void) {
     if (!mf) return 1;
     Obj sl = AT(mf, 0x38, Obj); if (sl && AT(sl, 0x10, int32_t) > 0) return 1;
-    Obj ts = AT(mf, 0xF8, Obj); if (ts && AT(ts, 0x14, bool)) return 1;
-    Obj lc = AT(mf, 0xF0, Obj); if (lc && F(0xC98A8C, bool (*)(Obj, void *))(lc, NULL)) return 1;
+    Obj ts = ATF(mf, "Refactor.Main", "MainFlow", "_mapTransitionState", 0xF8, Obj); if (ts && AT(ts, 0x14, bool)) return 1;
+    Obj lc = ATF(mf, "Refactor.Main", "MainFlow", "_mapLoadingChecker", 0xF0, Obj); if (lc && F(0xC98A8C, bool (*)(Obj, void *))(lc, NULL)) return 1;
     return 0;
 }
 
@@ -206,10 +275,12 @@ static char *c_status(void) {
     Buf b = {0};
     int sc = scene(), map = cur_map();
     bput(&b, "{\"ok\":true,\"boot_ready\":%s,\"frames\":%lld,\"scene\":%d,\"scene_name\":\"%s\",\"busy\":%s,\"map\":%d,\"tick\":%lld",
-         mf && AT(mf, 0x188, bool) ? "true" : "false", (long long)rig_frames, sc, sc == 1 ? "title" : sc == 2 ? "campaign" : sc == 9 ? "loading" : sc == 0 ? "entry" : "other",
+         mf && ATF(mf, "Refactor.Main", "MainFlow", "_bootReady", 0x188, bool) ? "true" : "false", (long long)rig_frames, sc, sc == 1 ? "title" : sc == 2 ? "campaign" : sc == 9 ? "loading" : sc == 0 ? "entry" : "other",
          busy() ? "true" : "false", map, (long long)tick());
     if (mf) {
-        Obj sl = AT(mf, 0x38, Obj), ts = AT(mf, 0xF8, Obj), lc = AT(mf, 0xF0, Obj);
+        Obj sl = AT(mf, 0x38, Obj);
+        Obj ts = ATF(mf, "Refactor.Main", "MainFlow", "_mapTransitionState", 0xF8, Obj);
+        Obj lc = ATF(mf, "Refactor.Main", "MainFlow", "_mapLoadingChecker", 0xF0, Obj);
         bput(&b, ",\"scene_loads\":%d,\"map_transition\":%s", sl ? AT(sl, 0x10, int32_t) : -1, ts && AT(ts, 0x14, bool) ? "true" : "false");
         if (lc) bput(&b, ",\"map_loading\":{\"is_loading\":%s,\"stage\":%d,\"fow_loaded\":%d,\"mob_loaded\":%d,\"fow_req\":%d,\"mob_req\":%d}",
                      F(0xC98A8C, bool (*)(Obj, void *))(lc, NULL) ? "true" : "false", AT(lc, 0x14, int32_t),
@@ -294,7 +365,7 @@ static char *c_order_move(const char *line) {
         return err("need guid, x, y (cell)");
     int map = cur_map(); if (map < 0) return err("not in a campaign");
     Obj u = find_unit(map, g); if (!u) return err("unit not found on the current map");
-    Obj tfh = dict_int_get(AT(mf, 0x140, Obj), map); if (!tfh) return err("no TickFlowHandler for this map");
+    Obj tfh = dict_int_get(ATF(mf, "Refactor.Main", "MainFlow", "_tickFlowHandlers", 0x140, Obj), map); if (!tfh) return err("no TickFlowHandler for this map");
     uint64_t cell = (uint32_t)(int)x | ((uint64_t)(uint32_t)(int)y << 32);
     Obj task = obj_new(0x6651C78);                                                    /* MoveTask */
     F(0xB1BF60, void (*)(Obj, uint64_t, int, int, void *))(task, cell, 0, 0, NULL);
@@ -337,7 +408,8 @@ static const char *load_file(const char *file, int det, char *name, size_t name_
            ApplyIronModeLoadPolicy: same campaign Guid -> "Current iron mode campaign load was blocked").
            A lockstep resync / host reload needs exactly that, so the running campaign's iron flag is cleared
            first; the loaded save brings its own flag back. */
-        Obj ld = AT(mf, 0x180, Obj), a = ld ? AT(ld, 0x18, Obj) : NULL, cs = a ? AT(a, 0x20, Obj) : NULL;
+        Obj ld = ATF(mf, "Refactor.Main", "MainFlow", "_campaignSaveLoader", 0x180, Obj);
+        Obj a = ld ? ATF(ld, "Refactor", "CampaignSaveLoader", "_campaignSettingContainer", 0x18, Obj) : NULL, cs = a ? AT(a, 0x20, Obj) : NULL;
         if (cs && AT(cs, 0x24, bool)) { AT(cs, 0x24, bool) = false; rig_log("load_file: iron flag cleared for the reload"); }
     }
     if (det) rig_det_on_load();                    /* lockstep: hold ticks, auto-lock when loaded */
@@ -351,12 +423,13 @@ int rig_load_save_file(const char *path) { char name[256]; const char *e = load_
 
 /* CampaignSaveLoader.Save(name, isAutoSave = iron-mode flag, displayName = name) -> data/Saves/<name>.json */
 int rig_save_campaign(const char *name) {
-    Obj ld = mf ? AT(mf, 0x180, Obj) : NULL; if (!ld) return 0;
-    Obj a = AT(ld, 0x18, Obj), b = a ? AT(a, 0x20, Obj) : NULL;
+    Obj ld = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignSaveLoader", 0x180, Obj) : NULL; if (!ld) return 0;
+    Obj a = ATF(ld, "Refactor", "CampaignSaveLoader", "_campaignSettingContainer", 0x18, Obj), b = a ? AT(a, 0x20, Obj) : NULL;
     bool iron = b ? AT(b, 0x24, bool) : false;
     Obj s = str_new(name);
     if (getenv("DSRIG_DETAIL_SYNC")) rig_det_write_detail("save");
-    return F(0x814890, bool (*)(Obj, Obj, bool, Obj, void *))(ld, s, iron, s, NULL);
+    if (rig_is_ref_build()) return F(0x814890, bool (*)(Obj, Obj, bool, Obj, void *))(ld, s, iron, s, NULL);
+    return F(0x814890, bool (*)(Obj, Obj, bool, Obj, Obj, void *))(ld, s, iron, s, NULL, NULL);
 }
 
 /* load_save {"file": "/abs/path.json", "det": 0|1} or {"name": "<SaveName>"} */

@@ -208,7 +208,7 @@ void trn_set_role(int is_host) { role = is_host ? 1 : 0; }
 void trn_clear_role(void) { role = -1; }
 static Obj save_helper(void) {                 /* MainFlow._eventHandler -> CampaignEventHandler -> _campaignSaveHelper */
     Obj eh = mf ? AT(mf, 0x50, Obj) : NULL; Obj ce = eh ? AT(eh, 0x20, Obj) : NULL;
-    return ce ? AT(ce, 0xA8, Obj) : NULL;
+    return ce ? ATF(ce, "Refactor.Main.Event", "CampaignEventHandler", "_campaignSaveHelper", 0xA8, Obj) : NULL;
 }
 /* the Foreign Expedition hub is never saved (fe_game.c, mp_game.c h_save): its autosaves are not even asked for, host or
    not, in a session or not (the host may have turned multiplayer off in the hub) */

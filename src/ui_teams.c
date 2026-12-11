@@ -1856,10 +1856,10 @@ static char side_time_s[320];                                /* the Going block'
 static int stock_mode, stock_req;
 static void (*o_pact)(Obj, void *), (*o_pnext)(Obj, void *), (*o_pdeact)(Obj, void *);
 static int show_popup(int type);
-static Obj pres_view(void) { Obj p = u_gc_get(h_pres); return p ? AT(p, 0x10, Obj) : NULL; }
+static Obj pres_view(void) { Obj p = u_gc_get(h_pres); return p ? ATF(p, "Refactor.UI", "ExpeditionPlanPresenter", "<View>k__BackingField", 0x10, Obj) : NULL; }
 static Obj stock_title(Obj view) { return view ? tmp_of(tr_find(u_tr(view), "Panel_BackGroundBox/Txt_UpperExpeditionTitle")) : NULL; }
 static Obj next_label(Obj view) {
-    Obj lp = view ? AT(view, 0x68, Obj) : NULL, nb = lp ? AT(lp, 0x28, Obj) : NULL;
+    Obj lp = view ? ATF(view, "Refactor.UI", "ExpeditionPlanView", "_lowerPanel", 0x68, Obj) : NULL, nb = lp ? ATF(lp, "Refactor.UI", "SubUI_ExpeditionPlanLowerPanel", "_nextButton", 0x28, Obj) : NULL;
     Obj tty = type_object("TMPro", "TMP_Text");
     return nb && tty ? (tm_is(nb, K_COMP) ? F(0x50EDDF4, Obj (*)(Obj, Obj, bool, void *))(nb, tty, false, NULL) : NULL) : NULL;
 }
@@ -1867,7 +1867,7 @@ static Obj next_label(Obj view) {
    4 places): Cinzel header, one row per other player (name in his colour + small stock cards of his going units) */
 static char side_s[400];
 static void stock_side_block(Obj view) {
-    Obj cip = view ? AT(view, 0x58, Obj) : NULL, arr = cip ? AT(cip, 0x20, Obj) : NULL;
+    Obj cip = view ? ATF(view, "Refactor.UI", "ExpeditionPlanView", "_checkInventoryPanelUI", 0x58, Obj) : NULL, arr = cip ? ATF(cip, "Refactor.UI", "SubUI_CheckInventoryPanelUI", "_panels", 0x20, Obj) : NULL;
     int np = arr ? (int)AT(arr, 0x18, uint64_t) : 0;
     Obj panel = np > 0 ? AT(arr, 0x20 + 8 * (np - 1), Obj) : NULL;
     /* the visible slot box: ExpeditionInventoryPanel_<n-1> (the panel script may sit on a child that hides itself
@@ -1949,7 +1949,7 @@ static void stock_setup(Obj pres, int mode) {
     F(0xEE2890, void (*)(Obj, int, void *))(pres, region, NULL);                       /* OnSelectRegion */
     if (mode == 3) { rig_log("teams: stock expedition window, plain (step 1)"); return; }   /* like the game's Go to dungeon */
     for (int guard = 0; guard < 16; guard++) {                                         /* clear the previous party */
-        Obj list = AT(pres, 0x48, Obj);
+        Obj list = ATF(pres, "Refactor.UI", "ExpeditionPlanPresenter", "_selectedUnits", 0x48, Obj);
         if (!list || AT(list, 0x18, int32_t) <= 0) break;
         uint64_t g[2]; memcpy(g, (char *)AT(list, 0x10, Obj) + 0x20, 16);
         F(0xEE2728, void (*)(Obj, uint64_t, uint64_t, void *))(pres, g[0], g[1], NULL);   /* OnUnitUnselected */
@@ -1971,18 +1971,18 @@ static void stock_setup(Obj pres, int mode) {
         n++;
     }
     F(0xEE3428, void (*)(Obj, void *))(pres, NULL);                                      /* OnClickNext: to the supplies step */
-    Obj view = AT(pres, 0x10, Obj);
+    Obj view = ATF(pres, "Refactor.UI", "ExpeditionPlanPresenter", "<View>k__BackingField", 0x10, Obj);
     if (mode == 2) {
         Obj tt = stock_title(view);
         if (tt) { u_gc_free(h_title_orig); h_title_orig = u_gc_new(tmp_get(tt)); tmp_set(tt, TR("Expedition Proposal")); }
-        Obj lp = view ? AT(view, 0x68, Obj) : NULL, bb = lp ? AT(lp, 0x20, Obj) : NULL;
+        Obj lp = view ? ATF(view, "Refactor.UI", "ExpeditionPlanView", "_lowerPanel", 0x68, Obj) : NULL, bb = lp ? ATF(lp, "Refactor.UI", "SubUI_ExpeditionPlanLowerPanel", "_backButton", 0x20, Obj) : NULL;
         if (u_alive(bb)) u_active(bb, false);
         Obj nl = next_label(view); if (nl) tmp_set(nl, next_text());
         stock_side_block(view);
         stock_countdown();
     }
     rig_log("teams: stock expedition window, %s: region %d, %d units, state %d", mode == 2 ? "receiver (Expedition Proposal)" : "proposer",
-            region, n, AT(pres, 0x38, int32_t));
+            region, n, ATF(pres, "Refactor.UI", "ExpeditionPlanPresenter", "_popUpState", 0x38, int32_t));
 }
 /* ux_flow F5: the receiver packing sees the time left, once a second, under the Going title (red in the last 10 s;
    the window title has no room: "Expedition Proposal · 55 s left" wrapped above the window at 960 x 540) */
@@ -1999,7 +1999,7 @@ static void stock_restore(void) {                            /* the view is pool
     Obj view = pres_view();
     Obj tt = stock_title(view), orig = u_gc_get(h_title_orig);
     if (tt && orig && tm_is(tt, K_TMP)) { void *k = *(void **)tt; (*(void (**)(Obj, Obj, void *))((char *)k + 0x558))(tt, orig, *(void **)((char *)k + 0x560)); }
-    Obj lp = view ? AT(view, 0x68, Obj) : NULL, bb = lp ? AT(lp, 0x20, Obj) : NULL;
+    Obj lp = view ? ATF(view, "Refactor.UI", "ExpeditionPlanView", "_lowerPanel", 0x68, Obj) : NULL, bb = lp ? ATF(lp, "Refactor.UI", "SubUI_ExpeditionPlanLowerPanel", "_backButton", 0x20, Obj) : NULL;
     if (u_alive(bb)) u_active(bb, true);
     Obj sd = u_gc_get(h_side); if (u_alive(sd)) u_destroy(u_go(sd));
     u_gc_free(h_side); h_side = 0; side_s[0] = 0; u_gc_free(h_title_orig); h_title_orig = 0;
@@ -2017,10 +2017,10 @@ static uint8_t draft[TM_PARTY_MAXN][16];
 static int draft_n;
 static void (*o_pback)(Obj, void *);
 static void hk_pback(Obj pres, void *mi) {
-    int st1 = AT(pres, 0x38, int32_t) == 1;
+    int st1 = ATF(pres, "Refactor.UI", "ExpeditionPlanPresenter", "_popUpState", 0x38, int32_t) == 1;
     o_pback(pres, mi);
     if (st1 && draft_n && stock_mode != 2) {                  /* back to step 1: the allies' picks again */
-        Obj list = AT(pres, 0x48, Obj);
+        Obj list = ATF(pres, "Refactor.UI", "ExpeditionPlanPresenter", "_selectedUnits", 0x48, Obj);
         for (int i = 0; i < draft_n; i++) {
             int in = 0; Obj arr = list ? AT(list, 0x10, Obj) : NULL; int n = list ? AT(list, 0x18, int32_t) : 0;
             for (int k = 0; arr && k < n; k++) if (!memcmp((char *)arr + 0x20 + 16 * k, draft[i], 16)) in = 1;
@@ -2032,9 +2032,9 @@ static void hk_pback(Obj pres, void *mi) {
     }
 }
 static void hk_pnext(Obj pres, void *mi) {
-    if (sess() && stock_mode != 2 && AT(pres, 0x38, int32_t) == 0) {   /* step 1 -> 2: keep the party, show only mine */
+    if (sess() && stock_mode != 2 && ATF(pres, "Refactor.UI", "ExpeditionPlanPresenter", "_popUpState", 0x38, int32_t) == 0) {   /* step 1 -> 2: keep the party, show only mine */
         model_refresh();
-        Obj list = AT(pres, 0x48, Obj); Obj arr = list ? AT(list, 0x10, Obj) : NULL; int n = list ? AT(list, 0x18, int32_t) : 0;
+        Obj list = ATF(pres, "Refactor.UI", "ExpeditionPlanPresenter", "_selectedUnits", 0x48, Obj); Obj arr = list ? AT(list, 0x10, Obj) : NULL; int n = list ? AT(list, 0x18, int32_t) : 0;
         draft_n = 0;
         for (int k = 0; arr && k < n && draft_n < TM_PARTY_MAXN; k++) memcpy(draft[draft_n++], (char *)arr + 0x20 + 16 * k, 16);
         int off = 0;
@@ -2048,8 +2048,8 @@ static void hk_pnext(Obj pres, void *mi) {
         rig_log("teams: step 2 shows only my units (%d of %d; %d allies' units kept for the proposal)", draft_n - off, draft_n, off);
         if (!off) draft_n = 0;                                 /* nothing hidden: no draft needed */
     }
-    if (stock_mode == 2 && AT(pres, 0x38, int32_t) == 1) {   /* receiver: Next -> the summary (no map change) */
-        Obj v = AT(pres, 0x10, Obj);
+    if (stock_mode == 2 && ATF(pres, "Refactor.UI", "ExpeditionPlanPresenter", "_popUpState", 0x38, int32_t) == 1) {   /* receiver: Next -> the summary (no map change) */
+        Obj v = ATF(pres, "Refactor.UI", "ExpeditionPlanPresenter", "<View>k__BackingField", 0x10, Obj);
         if (u_alive(v)) F(0xEE3384, void (*)(Obj, void *))(v, NULL);                      /* ExpeditionPlanView.Close */
         if (pstage == ST_SUPPLIES) pstage = ST_SUMMARY;
         rig_log("teams: receiver pressed Next: the proposal summary");
@@ -2092,20 +2092,22 @@ static void stock_gear_frame(void) {
     if (!u_alive(v) || !c || !F(0x50F3724, bool (*)(Obj, void *))(u_go(v), NULL)) return;
     /* owner lan_v7: the last button says what it does in multiplayer */
     Obj pr = u_gc_get(h_pres);
-    if (pr && AT(pr, 0x38, int32_t) == 1) {
+    if (pr && ATF(pr, "Refactor.UI", "ExpeditionPlanPresenter", "_popUpState", 0x38, int32_t) == 1) {
         Obj nl = next_label(v); const char *want = stock_mode == 2 ? next_text() : TR("Send to Friends");
         char cur[160] = ""; if (nl) str_utf8(tmp_get(nl), cur, sizeof cur);
         if (nl && strcmp(cur, want)) tmp_set(nl, want);
     }
     if (!dsnet_may_use_item) return;
-    Obj cip = AT(v, 0x58, Obj), ep = cip ? AT(cip, 0x28, Obj) : NULL, list = ep ? AT(ep, 0x50, Obj) : NULL;
+    Obj cip = ATF(v, "Refactor.UI", "ExpeditionPlanView", "_checkInventoryPanelUI", 0x58, Obj);
+    Obj ep = cip ? ATF(cip, "Refactor.UI", "SubUI_CheckInventoryPanelUI", "_expeditionInventoryPanel", 0x28, Obj) : NULL;
+    Obj list = ep ? ATF(ep, "Refactor.UI", "SubUI_ExpeditionInventoryPanel", "_slots", 0x50, Obj) : NULL;
     if (!list) return;
     Obj arr = AT(list, 0x10, Obj); int n = AT(list, 0x18, int32_t), g = 0, m = me();
     Obj cgt = u_gc_get(h_cg_type) ? u_gc_get(h_cg_type) : (h_cg_type = u_gc_new(type_object("UnityEngine", "CanvasGroup")), u_gc_get(h_cg_type));
     for (int i = 0; arr && i < n && i < 512; i++) {
         Obj sl = AT(arr, 0x20 + 8 * i, Obj);
         if (!u_alive(sl)) continue;
-        const uint8_t *item = (const uint8_t *)sl + 0x160;
+        const uint8_t *item = (const uint8_t *)sl + RFO("Refactor.UI", "SubUI_ExpeditionInventorySlot", "_slotData", 0x160);
         static const uint8_t z[16];
         int ok = !memcmp(item, z, 16) || dsnet_may_use_item(c, m, item);
         g += !ok;
@@ -2113,7 +2115,7 @@ static void stock_gear_frame(void) {
         if (!u_alive(cg) && !ok) cg = (tm_is(u_go(sl), K_GO) ? F(0x50F2B90, Obj (*)(Obj, Obj, void *))(u_go(sl), cgt, NULL) : NULL);
         if (u_alive(cg)) (tm_is(cg, K_CG) ? F(0x546FA94, void (*)(Obj, float, void *))(cg, ok ? 1.0f : 0.35f, NULL) : (void)0);
         if (tm_is(sl, K_BEH)) u_enabled(sl, ok);
-        Obj ia = AT(sl, 0x158, Obj); if (u_alive(ia) && tm_is(ia, K_BEH)) u_enabled(ia, ok);
+        Obj ia = ATF(sl, "Refactor.UI", "SubUI_ExpeditionInventorySlot", "_interactableUI", 0x158, Obj); if (u_alive(ia) && tm_is(ia, K_BEH)) u_enabled(ia, ok);
     }
     if (g != gear_greyed) rig_log("teams: storage list: %d item(s) of other players greyed (own storage)", g);
     gear_greyed = g;
@@ -2165,7 +2167,7 @@ static void (*o_portal)(Obj, void *, void *);
 static void hk_portal(Obj self, void *data, void *mi) {
     if (mpx_portal_blocked()) return;                       /* mp_api register_teams_portal (PvP: no portal in an arena) */
     dsnet_client *c = cli();
-    Obj user = data ? *(Obj *)((char *)data + 0x28) : NULL;
+    Obj user = data ? *(Obj *)((char *)data + RVFO("Refactor.Control", "Interaction", "UserEntity", 0x28)) : NULL;
     if (c && sess() && user && dsnet_controller_of && unit_faction(user) == 1) {
         int ctl = dsnet_controller_of(c, (const uint8_t *)user + UNIT_GUID);
         if (ctl != me()) { rig_log("teams: portal used by player %d's unit: the plan opens on his screen only", ctl); return; }
@@ -2574,7 +2576,7 @@ static void dump_tree(Buf *d, Obj t, int depth, int maxd) {
 }
 static int show_popup(int type) {                            /* ShowPopUpRequested{PopUp} on the event queue (UI only) */
     void *k = ord_debug_class ? ord_debug_class("Refactor.Main.Event", "ShowPopUpRequested") : NULL;
-    Obj eq = mf ? AT(mf, 0x48, Obj) : NULL;
+    Obj eq = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_eventQueue", 0x48, Obj) : NULL;
     if (!k || !eq) return -1;
     Obj ev = F(0x6F96CC, Obj (*)(void *))(k);
     AT(ev, 0x10, int32_t) = type;
@@ -2740,7 +2742,9 @@ static char *state_json(int rc) {
       }
       bput(&b, "]}"); }
     { /* every player unit's inventory slots (item guids), to compare the peers */
-      Obj e = mf ? AT(mf, 0x50, Obj) : NULL, pc = e ? AT(e, 0x38, Obj) : NULL, ec = pc ? AT(pc, 0x18, Obj) : NULL;
+      Obj e = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_eventHandler", 0x50, Obj) : NULL;
+      Obj pc = e ? ATF(e, "Refactor.Main.Event", "EventHandler", "<PlayerControlEventHandler>k__BackingField", 0x38, Obj) : NULL;
+      Obj ec = pc ? ATF(pc, "Refactor.Main.Event", "PlayerControlEventHandler", "_entityComponent", 0x18, Obj) : NULL;
       bput(&b, ",\"inv\":{");
       for (int u = 0, k = 0; ec && u < st.nunits; u++) {
           Obj inv = st_unit[u] ? F(0x185F284, Obj (*)(Obj, Obj, void *))(ec, st_unit[u], md(0x66919E0)) : NULL;   /* GetComponentOf<InventoryComponent> */
@@ -2896,7 +2900,7 @@ char *ui_teams_exec(const char *cmd, const char *line) {
         char us[1024] = ""; jstr(line, "units", us, sizeof us); Obj pr = u_gc_get(h_pres); char *sv = NULL;
         if (!pr || !stock_mode) rc = -2;
         else for (int guard = 0; guard < 16; guard++) {               /* the click list replaces the remembered party */
-            Obj list = AT(pr, 0x48, Obj);
+            Obj list = ATF(pr, "Refactor.UI", "ExpeditionPlanPresenter", "_selectedUnits", 0x48, Obj);
             if (!list || AT(list, 0x18, int32_t) <= 0) break;
             uint64_t q[2]; memcpy(q, (char *)AT(list, 0x10, Obj) + 0x20, 16);
             F(0xEE2728, void (*)(Obj, uint64_t, uint64_t, void *))(pr, q[0], q[1], NULL);   /* OnUnitUnselected */
@@ -2907,8 +2911,8 @@ char *ui_teams_exec(const char *cmd, const char *line) {
         }
     } else if (!strcmp(act, "stock_accept")) {               /* the stock window's last button (Enter dungeon), confirm skipped */
         Obj pr = u_gc_get(h_pres), v = pres_view();
-        if (!pr || !u_alive(v) || AT(pr, 0x38, int32_t) != 1) rc = -2;
-        else F(0xEE3A50, void (*)(Obj, int, Obj, void *))(v, AT(pr, 0x3C, int32_t), AT(pr, 0x48, Obj), NULL);   /* InputOnAccept */
+        if (!pr || !u_alive(v) || ATF(pr, "Refactor.UI", "ExpeditionPlanPresenter", "_popUpState", 0x38, int32_t) != 1) rc = -2;
+        else F(0xEE3A50, void (*)(Obj, int, Obj, void *))(v, ATF(pr, "Refactor.UI", "ExpeditionPlanPresenter", "_selectedRegion", 0x3C, int32_t), ATF(pr, "Refactor.UI", "ExpeditionPlanPresenter", "_selectedUnits", 0x48, Obj), NULL);   /* InputOnAccept */
     } else if (!strcmp(act, "stock_close")) {                /* the stock window's close button */
         if (!stock_mode) rc = -2; else stock_close();
     } else if (!strcmp(act, "stock_next")) {                 /* the stock Next button (receiver: to the summary) */

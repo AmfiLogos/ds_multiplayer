@@ -92,8 +92,21 @@ int rig_rv_has(uintptr_t ref);
 int rig_rv_param(const char *key, uint64_t *out);
 const char *rig_rv_str_param(const char *key);
 const char *rig_game_build(void);
+int rig_is_ref_build(void);
 int rig_rv_missing_count(void);
 const char *rig_rv_ranges_name(void);
+/* Runtime IL2CPP field offset lookup (rig_cmd.c): returns ref_off with zero overhead on reference build 25846389,
+   and looks up by (namespace, class, field) via il2cpp exports (cached per call site) on other builds.
+   cls supports nested types via "Outer/Inner" (e.g. "SystemVar/Task").
+   RVFO subtracts 0x10 for unboxed C# ValueTypes (structs). RFO_OPT returns -1 if the field does not exist. */
+void *rig_find_class(const char *ns, const char *cls);
+int rig_field_off(const char *ns, const char *cls, const char *field, int ref_off);
+int rig_field_off_opt(const char *ns, const char *cls, const char *field);
+int rig_val_field_off(const char *ns, const char *cls, const char *field, int ref_off);
+#define RFO(ns, cls, fld, ref) ({ static int _o = -1; if (__builtin_expect(_o < 0, 0)) { int _r = rig_rv_on ? rig_field_off((ns), (cls), (fld), (ref)) : (ref); if (_r >= 0) _o = _r; } _o >= 0 ? _o : (ref); })
+#define RFO_OPT(ns, cls, fld) ({ static int _o = -2; if (__builtin_expect(_o == -2, 0)) _o = rig_field_off_opt((ns), (cls), (fld)); _o; })
+#define RVFO(ns, cls, fld, ref) ({ static int _o = -1; if (__builtin_expect(_o < 0, 0)) { int _r = rig_rv_on ? rig_val_field_off((ns), (cls), (fld), (ref)) : (ref); if (_r >= 0) _o = _r; } _o >= 0 ? _o : (ref); })
+#define ATF(o, ns, cls, fld, ref, T) AT((o), RFO((ns), (cls), (fld), (ref)), T)
 #define F(va, T) ((T)(void *)(ds_base + rv(va)))
 extern Obj mf;                         /* MainFlow instance (from the hook) */
 void *md(uint64_t slot);

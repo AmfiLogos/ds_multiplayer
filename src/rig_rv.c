@@ -29,6 +29,7 @@ static _Atomic int rig_rv_missing_cnt;
 
 int rig_rv_missing_count(void) { return atomic_load_explicit(&rig_rv_missing_cnt, memory_order_acquire); }
 const char *rig_game_build(void) { return game_build[0] ? game_build : RIG_BUILD; }
+int rig_is_ref_build(void) { return !rig_rv_on || !strcmp(rig_game_build(), RIG_BUILD); }
 
 static int eq_ci(const char *a, const char *b) {
     for (; *a && *b; a++, b++) {
@@ -146,6 +147,10 @@ static int load_file(const char *path) {
     free(tab);
     tab = t; ntab = n;
     memcpy(params, ptmp, sizeof(RvParam) * (size_t)np); nparams = np;
+    pthread_mutex_lock(&miss_mu);
+    nmissed = 0;
+    atomic_store_explicit(&rig_rv_missing_cnt, 0, memory_order_release);
+    pthread_mutex_unlock(&miss_mu);
     return 0;
 }
 

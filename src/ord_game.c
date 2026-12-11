@@ -78,6 +78,7 @@ void pvp_units_ordered(const uint8_t (*units)[16], int n) __attribute__((weak_im
 #define VA_IL_ASSEMBLIES   0x6F9200
 #define VA_IL_ASM_IMAGE    0x6F8BBC
 #define VA_IL_CLASS_FROM_NAME 0x6F8BF4
+#define VA_IL_CLASS_METHOD 0x6F8C1C
 #define VA_IL_CLASS_NAME   0x6F8C20
 #define VA_IL_ARRAY_NEW    0x6F8BA8
 #define VA_IL_OBJECT_NEW   0x6F96CC
@@ -105,7 +106,9 @@ static void (*recruit_hook)(const uint8_t unit[16], int player);
 static int (*gear_check)(const uint8_t unit[16]);
 static ord_item_api item_api;
 static void (*o_pickup_event)(Obj, Obj, void *);
-static bool (*o_try_craft)(Obj, int32_t, Obj, Obj, void *);
+typedef bool (*try_craft_v1_fn)(Obj, int32_t, Obj, Obj, void *);
+typedef int32_t (*produce_craft_v2_fn)(Obj, Obj, Obj, void *);
+static void *o_try_craft_raw;
 static bool (*o_task_available)(Obj, Obj, Obj, void *);
 static int hooks_bad;
 static void *emit_user;
@@ -122,7 +125,9 @@ static void (*o_move_try)(Obj, Obj, void *);
 static void (*o_move_near)(Obj, Obj, V2I, void *);
 static void (*o_wp_reserve)(Obj, Obj, V2I, void *);
 static void (*o_wp_clear)(Obj, Obj, void *);
-static void (*o_run)(Obj, V2I, Obj, void *);
+typedef void (*run_v1_fn)(Obj, V2I, Obj, void *);
+typedef bool (*run_v2_fn)(Obj, V2I, Obj, const void *, void *);
+static void *o_run_raw;
 static bool (*o_execute)(Obj, void *, Obj, Obj, void *);
 static void (*o_use_skill)(Obj, Obj, Obj, Obj, Obj, Obj, void *);
 static Obj  (*o_sel_specific)(Obj, void *);
@@ -197,27 +202,29 @@ static void utf16_to_utf8(Obj s, char *out, size_t n) {
 }
 
 /* ---------------------------------------------------------------- game navigation (all from MainFlow) */
-static Obj event_handler(void) { return mf ? AT(mf, 0x50, Obj) : NULL; }
-static Obj pc_handler(void) { Obj e = event_handler(); return e ? AT(e, 0x38, Obj) : NULL; }   /* PlayerControlEventHandler */
-static Obj item_handler(void) { Obj e = event_handler(); return e ? AT(e, 0x10, Obj) : NULL; } /* ItemEventHandler */
+static Obj event_handler(void) { return mf ? ATF(mf, "Refactor.Main", "MainFlow", "_eventHandler", 0x50, Obj) : NULL; }
+static Obj pc_handler(void) { Obj e = event_handler(); return e ? ATF(e, "Refactor.Main.Event", "EventHandler", "<PlayerControlEventHandler>k__BackingField", 0x38, Obj) : NULL; }   /* PlayerControlEventHandler */
+static Obj item_handler(void) { Obj e = event_handler(); return e ? ATF(e, "Refactor.Main.Event", "EventHandler", "<ItemEventHandler>k__BackingField", 0x10, Obj) : NULL; } /* ItemEventHandler */
 static Obj sel_container(void) {   /* PlayerControlEventHandler._selectReader: the SelectDataContainer */
-    Obj p = pc_handler(); Obj s = p ? AT(p, 0x48, Obj) : NULL;
+    Obj p = pc_handler(); Obj s = p ? ATF(p, "Refactor.Main.Event", "PlayerControlEventHandler", "_selectReader", 0x48, Obj) : NULL;
     return is_cls(s, "SelectDataContainer") ? s : NULL;
 }
 static Obj mode_proc(int mode) {   /* ControlModeProcessor.GetProcessor: cached per current map */
-    Obj p = pc_handler(); Obj cmp = p ? AT(p, 0x20, Obj) : NULL;
+    Obj p = pc_handler(); Obj cmp = p ? ATF(p, "Refactor.Main.Event", "PlayerControlEventHandler", "_modeProcessor", 0x20, Obj) : NULL;
     return cmp ? F(VA_GET_PROCESSOR, Obj (*)(Obj, int, void *))(cmp, mode, NULL) : NULL;
 }
 static Obj command_flow(void) {
     Obj dm = mode_proc(0);
     if (!is_cls(dm, "DefaultMode")) return NULL;
-    Obj dc = AT(dm, 0x18, Obj); Obj fl = dc ? AT(dc, 0x20, Obj) : NULL;
+    Obj dc = ATF(dm, "Refactor.Control", "DefaultMode", "_command", 0x18, Obj);
+    Obj fl = dc ? ATF(dc, "Refactor.Control", "DefaultCommand", "_flow", 0x20, Obj) : NULL;
     return is_cls(fl, "CommandFlow") ? fl : NULL;
 }
-static Obj runner(void) { Obj f = command_flow(); return f ? AT(f, 0x10, Obj) : NULL; }
+static Obj runner(void) { Obj f = command_flow(); return f ? ATF(f, "Refactor.Control", "CommandFlow", "_runner", 0x10, Obj) : NULL; }
 static Obj observer_buffer(void) {   /* InputDispatcher._inputBinding._buffer (the ObserverAggregator) */
-    Obj d = mf ? AT(mf, 0x68, Obj) : NULL; Obj b = d ? AT(d, 0x28, Obj) : NULL;
-    return b ? AT(b, 0x38, Obj) : NULL;
+    Obj d = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_inputDispatcher", 0x68, Obj) : NULL;
+    Obj b = d ? ATF(d, "Refactor.Main.InputModule", "InputDispatcher", "_inputBinding", 0x28, Obj) : NULL;
+    return b ? ATF(b, "Refactor.Main.InputModule", "InputBinding", "_buffer", 0x38, Obj) : NULL;
 }
 
 /* ---------------------------------------------------------------- entities */
@@ -226,9 +233,13 @@ static int entity_guid_off(Obj e) {
     void *k = *(void **)e;
     for (int i = 0; i < 16 && ekl[i].k; i++) if (ekl[i].k == k) return ekl[i].off;
     const char *n = cls_name(e);
-    int off = !strcmp(n, "UnitEntity") ? 0x24 :
-              (!strcmp(n, "BuildingEntity") || !strcmp(n, "ItemEntity") || !strcmp(n, "ThingEntity") ||
-               !strcmp(n, "FarmEntity") || !strcmp(n, "BlueprintEntity") || !strcmp(n, "NullEntity")) ? 0x10 : -1;
+    int off = !strcmp(n, "UnitEntity") ? RFO("Refactor", "UnitEntity", "<Guid>k__BackingField", 0x24) :
+              !strcmp(n, "BuildingEntity") ? RFO("Refactor", "BuildingEntity", "<Guid>k__BackingField", 0x10) :
+              !strcmp(n, "ItemEntity") ? RFO("Refactor", "ItemEntity", "<Guid>k__BackingField", 0x10) :
+              !strcmp(n, "ThingEntity") ? RFO("Refactor", "ThingEntity", "<Guid>k__BackingField", 0x10) :
+              !strcmp(n, "FarmEntity") ? RFO("Refactor", "FarmEntity", "<Guid>k__BackingField", 0x10) :
+              !strcmp(n, "BlueprintEntity") ? RFO("Refactor", "BlueprintEntity", "<Guid>k__BackingField", 0x10) :
+              !strcmp(n, "NullEntity") ? RFO("Refactor", "NullEntity", "<Guid>k__BackingField", 0x10) : -1;
     for (int i = 0; i < 16; i++) if (!ekl[i].k) { ekl[i].k = k; ekl[i].off = off; break; }
     if (off < 0) rig_log("ord: %s is not a known IEntity class", n);
     return off;
@@ -241,13 +252,13 @@ static int g_ent_guid(ord_obj e, ord_guid *out) {
     return 1;
 }
 static Obj find_on_map(int map, Guid g) {
-    Obj sup = mf ? dict_int_get(AT(mf, 0x128, Obj), map) : NULL;
+    Obj sup = mf ? dict_int_get(ATF(mf, "Refactor.Main", "MainFlow", "_inMapDatas", 0x128, Obj), map) : NULL;
     if (is_cls(sup, "InMapDataInterface")) {
         Obj out = NULL;
         if (F(VA_TRY_GET_ENTITY, bool (*)(Obj, Guid, Obj *, void *))(sup, g, &out, NULL) && out) return out;
     }
-    Obj c = cdc(); Obj edc = c ? AT(c, 0x20, Obj) : NULL;               /* inventory items: item container */
-    Obj idc = edc ? dict_int_get(AT(edc, 0x28, Obj), map) : NULL;
+    Obj c = cdc(); Obj edc = c ? ATF(c, "Refactor.Main", "CampaignDataContainer", "EntityDataContainer", 0x20, Obj) : NULL;               /* inventory items: item container */
+    Obj idc = edc ? dict_int_get(ATF(edc, "Refactor.Main", "EntityDataContainer", "_itemContainers", 0x28, Obj), map) : NULL;
     return idc ? F(VA_ITEM_GET_ENTITY, Obj (*)(Obj, Guid, void *))(idc, g, NULL) : NULL;
 }
 static ord_obj g_ent_find(int map, const ord_guid *og) {
@@ -301,8 +312,9 @@ static ord_obj g_lguid_new(const ord_guid *g, int n) {
 /* TradeCommitRequest: Map@0x10, SessionId@0x14, Deliveries@0x28 = ReadOnlyCollection(list@0x10) over a
  * TradeCommitDelivery[] (ctor: Enumerable.ToArray + Array.AsReadOnly); delivery stride 0x28 */
 static int g_trade_get(ord_obj req, ord_trade *t) {
-    t->map = AT(req, 0x10, int32_t); memcpy(&t->session, (char *)req + 0x14, 16); t->n = 0;
-    Obj ro = AT(req, 0x28, Obj); Obj inner = ro ? AT(ro, 0x10, Obj) : NULL;
+    t->map = ATF(req, "Refactor.Main", "TradeCommitRequest", "<Map>k__BackingField", 0x10, int32_t);
+    memcpy(&t->session, (char *)req + RFO("Refactor.Main", "TradeCommitRequest", "<SessionId>k__BackingField", 0x14), 16); t->n = 0;
+    Obj ro = ATF(req, "Refactor.Main", "TradeCommitRequest", "<Deliveries>k__BackingField", 0x28, Obj); Obj inner = ro ? AT(ro, 0x10, Obj) : NULL;
     if (!inner) return 0;
     const char *in = cls_name(inner);
     char *data; int n;
@@ -373,8 +385,8 @@ static void ctx_capture(ord_ctx *c, Obj select) {
     c->map = cur_map(); c->sel_group = 0; c->nsel = 0;
     Obj sc = is_cls(select, "SelectDataContainer") ? select : sel_container();
     if (!sc) return;
-    c->sel_group = AT(sc, 0x10, int32_t);
-    Obj l = AT(sc, 0x18, Obj); Obj items = l ? AT(l, 0x10, Obj) : NULL;
+    c->sel_group = ATF(sc, "Refactor.Main.Processor", "SelectDataContainer", "_selectGroup", 0x10, int32_t);
+    Obj l = ATF(sc, "Refactor.Main.Processor", "SelectDataContainer", "_selectedEntities", 0x18, Obj); Obj items = l ? AT(l, 0x10, Obj) : NULL;
     int n = l ? AT(l, 0x18, int32_t) : 0;
     for (int i = 0; i < n && items && c->nsel < ORD_MAX_SEL; i++) {
         Obj e = *(Obj *)((char *)items + 0x20 + i * 8);
@@ -528,10 +540,10 @@ static int entity_cell(int map, const Guid *g, int *x, int *y) {   /* EntityData
 static bool h_task_available(Obj self, Obj group, Obj unit, void *mi) {
     bool r = o_task_available(self, group, unit, mi);
     if (!r || !pk_n || !group || !item_api.unit_owner) return r;
-    Obj tasks = AT(group, 0x38, Obj); Obj items = tasks ? AT(tasks, 0x10, Obj) : NULL;
+    Obj tasks = ATF(group, "Refactor.Task", "TaskGroup", "<Tasks>k__BackingField", 0x38, Obj); Obj items = tasks ? AT(tasks, 0x10, Obj) : NULL;
     Obj t0 = (items && AT(tasks, 0x18, int32_t) > 0) ? *(Obj *)((char *)items + 0x20) : NULL;
-    if (!t0 || AT(t0, 0x20, int32_t) != 101) return r;                  /* SharedTaskData.TaskType == PickUp */
-    Guid g = AT(group, 0x20, Guid); int x, y, map = cur_map();          /* TaskGroup.EntityGuid: the item */
+    if (!t0 || ATF(t0, "Refactor.Task", "SharedTaskData", "<TaskType>k__BackingField", 0x20, int32_t) != 101) return r;                  /* SharedTaskData.TaskType == PickUp */
+    Guid g = ATF(group, "Refactor.Task", "TaskGroup", "<EntityGuid>k__BackingField", 0x20, Guid); int x, y, map = cur_map();          /* TaskGroup.EntityGuid: the item */
     if (!entity_cell(map, &g, &x, &y)) return r;
     int owner = pickup_owner_at(map, x, y);
     if (owner < 0 || may_command_q(unit, owner, 1)) return r;      /* control (the borrower of a lent unit), not ownership */
@@ -561,16 +573,21 @@ static int sel_swap_in(const ord_ctx *c, int player) {
     }
     for (int i = n; i < ORD_MAX_SEL; i++) SETREF(items, (char *)items + 0x20 + i * 8, NULL);
     AT(sel_list, 0x18, int32_t) = n; AT(sel_list, 0x1C, int32_t)++;
-    saved_group = AT(sc, 0x10, int32_t); saved_list = AT(sc, 0x18, Obj);
-    AT(sc, 0x10, int32_t) = c->sel_group;
-    SETREF(sc, (char *)sc + 0x18, sel_list);
+    int og = RFO("Refactor.Main.Processor", "SelectDataContainer", "_selectGroup", 0x10);
+    int ol = RFO("Refactor.Main.Processor", "SelectDataContainer", "_selectedEntities", 0x18);
+    saved_group = AT(sc, og, int32_t); saved_list = AT(sc, ol, Obj);
+    AT(sc, og, int32_t) = c->sel_group;
+    SETREF(sc, (char *)sc + ol, sel_list);
     swapped = 1;
     return 0;
 }
 static void sel_restore(void) {
     if (!swapped) return;
     Obj sc = sel_container();
-    if (sc) { AT(sc, 0x10, int32_t) = saved_group; SETREF(sc, (char *)sc + 0x18, saved_list); }
+    if (sc) {
+        AT(sc, RFO("Refactor.Main.Processor", "SelectDataContainer", "_selectGroup", 0x10), int32_t) = saved_group;
+        SETREF(sc, (char *)sc + RFO("Refactor.Main.Processor", "SelectDataContainer", "_selectedEntities", 0x18), saved_list);
+    }
     swapped = 0; saved_list = NULL;
 }
 
@@ -593,8 +610,8 @@ static int ev_index(Obj ev) {
 static int raycast_now(Obj ev, const ord_evdef *d, ord_guid *out) {
     Obj ih = item_handler();
     if (!ih || d->map_off < 0) return 0;
-    Obj reader = AT(ih, 0x88, Obj);
-    Obj inmap = dict_int_get(AT(ih, 0x18, Obj), AT(ev, d->map_off, int32_t));
+    Obj reader = ATF(ih, "Refactor.Main.Event", "ItemEventHandler", "_objectEntityGuidReader", 0x88, Obj);
+    Obj inmap = dict_int_get(ATF(ih, "Refactor.Main.Event", "ItemEventHandler", "_inMapDatas", 0x18, Obj), AT(ev, d->map_off, int32_t));
     if (!reader || !inmap) return 0;
     Obj u = o_raycast(reader, inmap, NULL);
     return u && g_ent_guid(u, out);
@@ -602,10 +619,10 @@ static int raycast_now(Obj ev, const ord_evdef *d, ord_guid *out) {
 /* ExpeditionPlanPartyContext (MainFlow +0x90, UI-only): IsActive @0x18, _partyMembers @0x10 HashSet<Guid>
  * (_slots @0x18 stride 0x18: hashCode @0, value @8; _lastIndex @0x24) */
 static void party_capture(ord_msg *m) {
-    Obj ctx = mf ? AT(mf, 0x90, Obj) : NULL;
+    Obj ctx = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_expeditionPlanPartyContext", 0x90, Obj) : NULL;
     if (!ctx) return;
-    m->party_active = AT(ctx, 0x18, uint8_t) ? 1 : 0;
-    Obj hs = AT(ctx, 0x10, Obj); Obj slots = hs ? AT(hs, 0x18, Obj) : NULL;
+    m->party_active = ATF(ctx, "Refactor.UI", "ExpeditionPlanPartyContext", "<IsActive>k__BackingField", 0x18, uint8_t) ? 1 : 0;
+    Obj hs = ATF(ctx, "Refactor.UI", "ExpeditionPlanPartyContext", "_partyMembers", 0x10, Obj); Obj slots = hs ? AT(hs, 0x18, Obj) : NULL;
     int last = hs ? AT(hs, 0x24, int32_t) : 0;
     for (int i = 0; slots && i < last && m->nparty < ORD_MAX_SEL; i++) {
         char *e = (char *)slots + 0x20 + i * 0x18;
@@ -647,9 +664,9 @@ static const struct { const char *ev; int16_t holder, index; } item_src[] = {
 };
 /* InventoryComponent._itemSlots (+0x18): ItemHolder[] (struct, stride 0x20, Guid @0) */
 static int item_guid_at(Obj holder, int index, ord_guid *out) {
-    Obj p = pc_handler(); Obj ec = p ? AT(p, 0x18, Obj) : NULL;
+    Obj p = pc_handler(); Obj ec = p ? ATF(p, "Refactor.Main.Event", "PlayerControlEventHandler", "_entityComponent", 0x18, Obj) : NULL;
     Obj inv = (ec && holder) ? F(VA_GET_COMPONENT_OF, Obj (*)(Obj, Obj, void *))(ec, holder, md(MI_GETCOMP_INVENTORY)) : NULL;
-    Obj arr = is_cls(inv, "InventoryComponent") ? AT(inv, 0x18, Obj) : NULL;
+    Obj arr = is_cls(inv, "InventoryComponent") ? ATF(inv, "Refactor", "InventoryComponent", "_itemSlots", 0x18, Obj) : NULL;
     if (!arr || index < 0 || index >= (int)AT(arr, 0x18, uint64_t)) return 0;
     memcpy(out, (char *)arr + 0x20 + index * 0x20, 16);
     static const ord_guid z;
@@ -671,9 +688,10 @@ static int item_allowed(int player, const ord_guid *item) {
  * _onMapItems (+0x20, Dictionary<Guid,ItemHolder>, stride 0x38) */
 static Guid *item_guids(int map, int *n) {
     *n = 0;
-    Obj c = cdc(); Obj edc = c ? AT(c, 0x20, Obj) : NULL;
-    Obj idc = edc ? dict_int_get(AT(edc, 0x28, Obj), map) : NULL;
-    Obj d1 = idc ? AT(idc, 0x18, Obj) : NULL, d2 = idc ? AT(idc, 0x20, Obj) : NULL;
+    Obj c = cdc(); Obj edc = c ? ATF(c, "Refactor.Main", "CampaignDataContainer", "EntityDataContainer", 0x20, Obj) : NULL;
+    Obj idc = edc ? dict_int_get(ATF(edc, "Refactor.Main", "EntityDataContainer", "_itemContainers", 0x28, Obj), map) : NULL;
+    Obj d1 = idc ? ATF(idc, "Refactor.Main", "ItemDataContainer", "_items", 0x18, Obj) : NULL;
+    Obj d2 = idc ? ATF(idc, "Refactor.Main", "ItemDataContainer", "_onMapItems", 0x20, Obj) : NULL;
     int c1 = d1 ? AT(d1, 0x20, int32_t) : 0, c2 = d2 ? AT(d2, 0x20, int32_t) : 0;
     Guid *g = calloc((size_t)(c1 + c2 + 1), sizeof(Guid));
     Obj e1 = d1 ? AT(d1, 0x18, Obj) : NULL, e2 = d2 ? AT(d2, 0x18, Obj) : NULL;
@@ -713,48 +731,75 @@ int ord_last_pickup(const uint8_t g[16], char *key, size_t kn, int *amount) {
 }
 static void pick_note(Obj it, const ord_guid *item) {
     memset(&last_pick, 0, sizeof last_pick); memcpy(last_pick.g, item->b, 16); last_pick.amount = 1;
-    Obj ks = AT(it, 0x20, Obj); size_t k = 0;                                            /* ItemEntity.Key */
+    Obj ks = ATF(it, "Refactor", "ItemEntity", "<Key>k__BackingField", 0x20, Obj); size_t k = 0;  /* ItemEntity.Key */
     if (ks) { int32_t l = AT(ks, 0x10, int32_t); const uint16_t *ch = (const uint16_t *)((char *)ks + 0x14); for (int j = 0; j < l && k + 1 < sizeof last_pick.key; j++) last_pick.key[k++] = (char)ch[j]; }
-    Obj c = cdc(); Obj edc = c ? AT(c, 0x20, Obj) : NULL;                                /* amount: the map's ItemHolder */
-    Obj idc = edc ? dict_int_get(AT(edc, 0x28, Obj), cur_map()) : NULL, d2 = idc ? AT(idc, 0x20, Obj) : NULL;
+    Obj c = cdc(); Obj edc = c ? ATF(c, "Refactor.Main", "CampaignDataContainer", "EntityDataContainer", 0x20, Obj) : NULL;  /* amount: the map's ItemHolder */
+    Obj idc = edc ? dict_int_get(ATF(edc, "Refactor.Main", "EntityDataContainer", "_itemContainers", 0x28, Obj), cur_map()) : NULL;
+    Obj d2 = idc ? ATF(idc, "Refactor.Main", "ItemDataContainer", "_onMapItems", 0x20, Obj) : NULL;
     Obj e2 = d2 ? AT(d2, 0x18, Obj) : NULL; int c2 = d2 ? AT(d2, 0x20, int32_t) : 0;
     for (int i = 0; e2 && i < c2; i++) { char *e = (char *)e2 + 0x20 + i * 0x38; if (*(int32_t *)e >= 0 && !memcmp(e + 8, item->b, 16)) { last_pick.amount = *(int32_t *)(e + 0x30); break; } }
 }
 /* simulation: an item picked up by a unit goes to the unit's owner */
 static void h_pickup_event(Obj self, Obj msg, void *mi) {
     ord_guid item, unit; int ok = 0;
+    Obj it = msg ? ATF(msg, "Refactor.Main.Event", "PickUpItemRequested", "Item", 0x28, Obj) : NULL;
+    Obj to = msg ? ATF(msg, "Refactor.Main.Event", "PickUpItemRequested", "To", 0x20, Obj) : NULL;
     if (item_api.tag && item_api.unit_owner && msg) {
-        Obj it = AT(msg, 0x28, Obj), to = AT(msg, 0x20, Obj);          /* PickUpItemRequested.Item / .To */
         ok = g_ent_guid(it, &item) && is_cls(to, "UnitEntity") && g_ent_guid(to, &unit);
         if (ok) pick_note(it, &item);
     }
     o_pickup_event(self, msg, mi);
     if (ok) { int o = item_api.unit_owner(unit.b); if (o >= 0) item_api.tag(item.b, o, 0);
               Guid ig; memcpy(&ig, &item, 16); char gs[40]; guid_str(ig, gs); rig_log("ord: pick-up of item %s by a unit of player %d", gs, o); }
-    else if (msg && item_api.tag) rig_log("ord: pick-up event not tagged (item %p %s, to %s)", AT(msg, 0x28, Obj), AT(msg, 0x28, Obj) ? cls_name(AT(msg, 0x28, Obj)) : "-", AT(msg, 0x20, Obj) ? cls_name(AT(msg, 0x20, Obj)) : "-");
+    else if (msg && item_api.tag) rig_log("ord: pick-up event not tagged (item %p %s, to %s)", it, it ? cls_name(it) : "-", to ? cls_name(to) : "-");
 }
 /* simulation: items made by a finished crafting task go to the player who queued crafting at that station */
-static bool h_try_craft(Obj self, int32_t map, Obj crafting, Obj recipe, void *mi) {
-    int owner = (item_api.tag && crafting) ? craft_owner_get(AT(crafting, 0x28, Obj)) : -1;   /* SharedTaskData.Target */
+static bool h_try_craft_v1(Obj self, int32_t map, Obj crafting, Obj recipe, void *mi) {
+    int owner = (item_api.tag && crafting) ? craft_owner_get(ATF(crafting, "Refactor.Task", "SharedTaskData", "<Target>k__BackingField", 0x28, Obj)) : -1;   /* SharedTaskData.Target */
     int nb = 0; Guid *before = owner >= 0 ? item_guids(map, &nb) : NULL;
-    bool r = o_try_craft(self, map, crafting, recipe, mi);
+    bool r = ((try_craft_v1_fn)o_try_craft_raw)(self, map, crafting, recipe, mi);
+    if (before) { tag_new_items(map, before, nb, owner, 0); free(before); }
+    return r;
+}
+/* build 27316807: TaskFinishEventHandler.ProduceCraft(CraftingTaskData, RecipeTableData) -> CraftResult (int32_t) */
+static int32_t craft_task_map(Obj self, Obj crafting) {
+    static int32_t (*get_map)(Obj, void *);
+    static int looked;
+    if (!looked) {
+        looked = 1;
+        void *k = rig_find_class("Refactor.Task", "SharedTaskData");
+        void *m = k ? F(VA_IL_CLASS_METHOD, void *(*)(void *, const char *, int))(k, "get_MapType", 0) : NULL;
+        if (m) get_map = *(int32_t (**)(Obj, void *))m;
+    }
+    if (crafting && get_map) return get_map(crafting, NULL);
+    if (self) return ATF(self, "Refactor.Main.Event", "TaskFinishEventHandler", "_currentMap", 0x10, int32_t);
+    return cur_map();
+}
+static int32_t h_produce_craft(Obj self, Obj crafting, Obj recipe, void *mi) {
+    int32_t map = craft_task_map(self, crafting);
+    int owner = (item_api.tag && crafting) ? craft_owner_get(ATF(crafting, "Refactor.Task", "SharedTaskData", "<Target>k__BackingField", 0x28, Obj)) : -1;
+    int nb = 0; Guid *before = (owner >= 0 && map >= 0) ? item_guids(map, &nb) : NULL;
+    int32_t r = ((produce_craft_v2_fn)o_try_craft_raw)(self, crafting, recipe, mi);
     if (before) { tag_new_items(map, before, nb, owner, 0); free(before); }
     return r;
 }
 
 /* ---------------------------------------------------------------- quick slots by skill key (ORD_EF_QSLOT, ord_core.h)
- * MainFlow._campaignData (+0xC8) .PlayerUnitDataContainer (+0x48) ._unitQuickSlot (+0x20, UnitQuickSlotContainer)
+ * MainFlow._campaignData (+0xC8/+0xD0) .PlayerUnitDataContainer (+0x48) ._unitQuickSlot (+0x20, UnitQuickSlotContainer)
  * ._unitQuickSlot (+0x10, Dictionary<Guid, QuickSlotData>); QuickSlotData._quickSlots (+0x10, string[]). Offsets:
  * ord_test/offsets_manual.cpp. Read in place (the game's GetSkillAt throws for an index this copy does not have). */
 static Obj qslot_array(const ord_guid *unit) {
-    Obj c = cdc(), pu = c ? AT(c, 0x48, Obj) : NULL, qc = pu ? AT(pu, 0x20, Obj) : NULL, d = qc ? AT(qc, 0x10, Obj) : NULL;
+    Obj c = cdc();
+    Obj pu = c ? ATF(c, "Refactor.Main", "CampaignDataContainer", "PlayerUnitDataContainer", 0x48, Obj) : NULL;
+    Obj qc = pu ? ATF(pu, "Refactor.Main", "PlayerUnitDataContainer", "_unitQuickSlot", 0x20, Obj) : NULL;
+    Obj d = qc ? ATF(qc, "Refactor.Main", "UnitQuickSlotContainer", "_unitQuickSlot", 0x10, Obj) : NULL;
     if (!d) return NULL;
     Obj ent = AT(d, 0x18, Obj); int n = AT(d, 0x20, int32_t);
     for (int i = 0; ent && i < n; i++) {
         char *e = (char *)ent + 0x20 + i * 0x20;              /* Entry<Guid, QuickSlotData>: hash, next, key, value */
         if (*(int32_t *)e < 0 || memcmp(e + 8, unit, 16)) continue;
         Obj q = *(Obj *)(e + 0x18);
-        return q ? AT(q, 0x10, Obj) : NULL;
+        return q ? ATF(q, "Refactor.Main", "QuickSlotData", "_quickSlots", 0x10, Obj) : NULL;
     }
     return NULL;
 }
@@ -773,7 +818,7 @@ static void qslot_write(Obj a, int i, const char *key) {
 }
 static const ord_guid *qs_unit(const ord_evdef *d, Obj ev) { return (const ord_guid *)((char *)ev + d->f[1].off); }   /* UnitGuid */
 static Obj skill_comp(int map, const ord_guid *unit) {
-    Obj p = pc_handler(); Obj ec = p ? AT(p, 0x18, Obj) : NULL;
+    Obj p = pc_handler(); Obj ec = p ? ATF(p, "Refactor.Main.Event", "PlayerControlEventHandler", "_entityComponent", 0x18, Obj) : NULL;
     Obj u = g_ent_find(map, unit);
     return (ec && u) ? F(VA_GET_COMPONENT_OF, Obj (*)(Obj, Obj, void *))(ec, u, md(MI_GETCOMP_SKILL)) : NULL;
 }
@@ -907,14 +952,29 @@ static void h_wp_clear(Obj self, Obj select, void *mi) {
  * MoveOrder.Near skipped (recorded); the replay redoes Run's choice: first Execute that succeeds per unit,
  * Near for units with none. */
 static ord_msg *run_rec;
-static void h_run(Obj self, V2I pos, Obj select, void *mi) {
-    if (!capturing() || run_rec) { o_run(self, pos, select, mi); return; }
+static void h_run_v1(Obj self, V2I pos, Obj select, void *mi) {
+    if (!capturing() || run_rec) { ((run_v1_fn)o_run_raw)(self, pos, select, mi); return; }
     ord_msg *m = msg_new(ORD_K_RUN, select); if (!m) return;
     m->x = pos.x; m->y = pos.y;
     run_rec = m;
-    o_run(self, pos, select, mi);
+    ((run_v1_fn)o_run_raw)(self, pos, select, mi);
     run_rec = NULL;
     send(m); free(m);
+}
+/* build 27316807: bool InteractionRunner.Run(Vector2Int, ISelectReader, Interaction first) (0xD8 struct passed by ptr in x3) */
+static bool h_run_v2(Obj self, V2I pos, Obj select, const void *first, void *mi) {
+    if (!capturing() || run_rec) return ((run_v2_fn)o_run_raw)(self, pos, select, first, mi);
+    ord_msg *m = msg_new(ORD_K_RUN, select); if (!m) return false;
+    m->x = pos.x; m->y = pos.y;
+    run_rec = m;
+    bool ok = ((run_v2_fn)o_run_raw)(self, pos, select, first, mi);
+    run_rec = NULL;
+    /* Run returns false only for Taming (42) when no Execute succeeded; during capture h_execute returns false
+     * to collect candidates, so any recorded candidate means Taming will execute on replay (avoid bogus TamingError). */
+    bool ret = ok || m->nact > 0;
+    if (ret || m->nnear > 0) send(m);
+    free(m);
+    return ret;
 }
 static bool h_execute(Obj self, void *ia, Obj unit, Obj check, void *mi) {
     if (!capturing()) return o_execute(self, ia, unit, check, mi);
@@ -950,7 +1010,7 @@ static void h_use_skill(Obj self, Obj user, Obj target, Obj skill, Obj selector,
         rig_log("ord: UseSkill with an item owned by another player: blocked");
         st.blocked++; free(m); return;
     }
-    if (skill) g_str_get(AT(skill, 0x10, Obj), m->key, sizeof m->key);   /* Skill_Base.Key */
+    if (skill) g_str_get(ATF(skill, "Refactor", "Skill_Base", "<Key>k__BackingField", 0x10, Obj), m->key, sizeof m->key);   /* Skill_Base.Key */
     const ord_seldesc *d = seldesc_of(selector);
     if (d) m->sel = *d;
     else if (selector) rig_log("ord: UseSkill selector %s has no descriptor: the replay will skip it", cls_name(selector));
@@ -998,7 +1058,9 @@ static Obj h_sel_grid(Obj grid, void *mi) {
     Obj r = o_sel_grid(grid, mi);
     if (recording_sel() && r && grid) {
         ord_seldesc *d = seldesc_add(r);
-        d->kind = ORD_SEL_GRID; d->x = AT(grid, 0x10, int32_t); d->y = AT(grid, 0x14, int32_t); d->flag = AT(grid, 0x18, int32_t);
+        int op = RFO("Refactor.Runtime.Map", "GridData", "<Position>k__BackingField", 0x10);
+        d->kind = ORD_SEL_GRID; d->x = AT(grid, op, int32_t); d->y = AT(grid, op + 4, int32_t);
+        d->flag = ATF(grid, "Refactor.Runtime.Map", "GridData", "<Flag>k__BackingField", 0x18, int32_t);
     }
     return r;
 }
@@ -1018,7 +1080,7 @@ static Obj h_sel_to_grid(Obj inner, void *mi) {
 static void h_auto_skill(Obj comp, Obj key, void *mi) {
     if (!capturing()) { o_auto_skill(comp, key, mi); return; }
     ord_msg *m = msg_new(ORD_K_AUTO_SKILL, NULL); if (!m) return;
-    if (!g_ent_guid(AT(comp, 0x10, Obj), &m->unit)) { free(m); o_auto_skill(comp, key, mi); return; }
+    if (!g_ent_guid(ATF(comp, "Refactor.Component", "SkillComponent", "_owner", 0x10, Obj), &m->unit)) { free(m); o_auto_skill(comp, key, mi); return; }
     g_str_get(key, m->key, sizeof m->key);
     send(m); free(m);
 }
@@ -1026,15 +1088,18 @@ static void h_auto_skill(Obj comp, Obj key, void *mi) {
 /* ---------------------------------------------------------------- Set 2: build-mode clicks and drags */
 typedef void (*mode_click_fn)(Obj, V2I, bool, void *);
 typedef void (*mode_drag_fn)(Obj, V2I, V2I, void *);
+typedef void (*mode_drag_v2_fn)(Obj, V2I, V2I, bool, void *);
 static mode_click_fn o_mclick[6];
-static mode_drag_fn o_mdrag[6];
+static void *o_mdrag[6];
 static const char *mode_cls[6] = { "", "GatheringMode", "CancelMode", "PickUpMode", "DemolitionMode", "ConstructionMode" };
-static Obj ctc(void) { Obj p = pc_handler(); return p ? AT(p, 0x38, Obj) : NULL; }   /* ConstructionTargetControl */
+static Obj ctc(void) { Obj p = pc_handler(); return p ? ATF(p, "Refactor.Main.Event", "PlayerControlEventHandler", "_constructionTargetControl", 0x38, Obj) : NULL; }   /* ConstructionTargetControl */
 static void ctc_capture(ord_msg *m) {
     Obj c = ctc();
     if (!c) return;
-    m->has_ckey = g_str_get(AT(c, 0x18, Obj), m->key, sizeof m->key) >= 0;
-    m->rotation = AT(c, 0x20, int32_t); m->dsx = AT(c, 0x24, int32_t); m->dsy = AT(c, 0x28, int32_t);
+    m->has_ckey = g_str_get(ATF(c, "Refactor", "ConstructionTargetControl", "_constructionKey", 0x18, Obj), m->key, sizeof m->key) >= 0;
+    m->rotation = ATF(c, "Refactor", "ConstructionTargetControl", "_constructionRotation", 0x20, int32_t);
+    int od = RFO("Refactor", "ConstructionTargetControl", "_dragStartPos", 0x24);
+    m->dsx = AT(c, od, int32_t); m->dsy = AT(c, od + 4, int32_t);
 }
 static void mode_click(int mode, Obj self, V2I p, bool shift, void *mi) {
     if (!capturing()) { o_mclick[mode](self, p, shift, mi); return; }
@@ -1042,15 +1107,20 @@ static void mode_click(int mode, Obj self, V2I p, bool shift, void *mi) {
     m->mode = mode; m->x = p.x; m->y = p.y; m->shift = shift ? 1 : 0; ctc_capture(m);
     send(m); free(m);
 }
-static void mode_drag(int mode, Obj self, V2I a, V2I b, void *mi) {
-    if (!capturing()) { o_mdrag[mode](self, a, b, mi); return; }
+static void mode_drag(int mode, Obj self, V2I a, V2I b, bool append, void *mi) {
+    if (!capturing()) {
+        if (rig_is_ref_build()) ((mode_drag_fn)o_mdrag[mode])(self, a, b, mi);
+        else ((mode_drag_v2_fn)o_mdrag[mode])(self, a, b, append, mi);
+        return;
+    }
     ord_msg *m = msg_new(ORD_K_MODE_DRAG, NULL); if (!m) return;
-    m->mode = mode; m->x = a.x; m->y = a.y; m->x2 = b.x; m->y2 = b.y; ctc_capture(m);
+    m->mode = mode; m->x = a.x; m->y = a.y; m->x2 = b.x; m->y2 = b.y; m->shift = append ? 1 : 0; ctc_capture(m);
     send(m); free(m);
 }
 #define MODE_HOOKS(n, i) \
     static void h_##n##_click(Obj s, V2I p, bool sh, void *mi) { mode_click(i, s, p, sh, mi); } \
-    static void h_##n##_drag(Obj s, V2I a, V2I b, void *mi) { mode_drag(i, s, a, b, mi); }
+    static void h_##n##_drag_v1(Obj s, V2I a, V2I b, void *mi) { mode_drag(i, s, a, b, false, mi); } \
+    static void h_##n##_drag_v2(Obj s, V2I a, V2I b, bool ap, void *mi) { mode_drag(i, s, a, b, ap, mi); }
 MODE_HOOKS(gather, 1) MODE_HOOKS(cancel, 2) MODE_HOOKS(pickup, 3) MODE_HOOKS(demolish, 4) MODE_HOOKS(build, 5)
 
 /* DropItemRequested replay: the handler's raycast returns the unit recorded at capture */
@@ -1068,7 +1138,7 @@ static void h_obs_record(Obj self, Obj obs, void *mi) {
     if (!emit_fn || executing || !obs) { o_obs_record(self, obs, mi); return; }
     if (!input_observer_cls) input_observer_cls = md(TI_INPUT_OBSERVER);
     if (*(void **)obs != input_observer_cls) { o_obs_record(self, obs, mi); return; }
-    int32_t t = AT(obs, 0x10, int32_t);
+    int32_t t = ATF(obs, "Refactor.ObserverDriven", "InputObserver", "InputType", 0x10, int32_t);
     if (t >= 0 && t < 64) {
         if (obs_last[t] && rig_frames - obs_last[t] < 30) return;
         obs_last[t] = rig_frames;
@@ -1080,7 +1150,9 @@ static void h_obs_record(Obj self, Obj obs, void *mi) {
 
 /* Trade: the request's SessionId is the issuer's; use this peer's session (one session at a time) */
 static bool h_trade_commit(Obj helper, Obj req, Obj *failure, void *mi) {
-    if (executing && req && helper) memcpy((char *)req + 0x14, (char *)helper + 0x44, 16);
+    if (executing && req && helper)
+        memcpy((char *)req + RFO("Refactor.Main", "TradeCommitRequest", "<SessionId>k__BackingField", 0x14),
+               (char *)helper + RFO("Refactor.Main", "TradeHelper", "_sessionId", 0x44), 16);
     return o_trade_commit(helper, req, failure, mi);
 }
 
@@ -1101,7 +1173,9 @@ static Obj sel_build(const ord_seldesc *d, int kind, int map) {
     case ORD_SEL_CLOSEST_HOSTILE: return o_sel_hostile(NULL);
     case ORD_SEL_GRID: {
         Obj g = hold(obj_new(TI_GRIDDATA));
-        AT(g, 0x10, int32_t) = d->x; AT(g, 0x14, int32_t) = d->y; AT(g, 0x18, int32_t) = d->flag;
+        int op = RFO("Refactor.Runtime.Map", "GridData", "<Position>k__BackingField", 0x10);
+        AT(g, op, int32_t) = d->x; AT(g, op + 4, int32_t) = d->y;
+        ATF(g, "Refactor.Runtime.Map", "GridData", "<Flag>k__BackingField", 0x18, int32_t) = d->flag;
         return o_sel_grid(g, NULL);
     }
     case ORD_SEL_TO_GRID: { Obj in = hold(sel_build(d, d->inner, map)); return in ? o_sel_to_grid(in, NULL) : NULL; }
@@ -1110,10 +1184,10 @@ static Obj sel_build(const ord_seldesc *d, int kind, int map) {
 }
 
 static int dispatch_event(Obj ev) {
-    Obj eq = AT(mf, 0x48, Obj);
+    Obj eq = ATF(mf, "Refactor.Main", "MainFlow", "_eventQueue", 0x48, Obj);
     if (!eq) return -1;
     Obj type = F(VA_OBJECT_GETTYPE, Obj (*)(Obj, void *))(ev, NULL);
-    Obj dg = dict_ref_get(AT(eq, 0x28, Obj), type);           /* Action<IEventData>: run now, like ProcessSyncEvent */
+    Obj dg = dict_ref_get(ATF(eq, "Refactor.Main", "EventQueue", "_syncEventHandlerMap", 0x28, Obj), type);           /* Action<IEventData>: run now, like ProcessSyncEvent */
     if (dg) {
         /* the delegate's own method (EventQueue closure b__2) on its target, through il2cpp_runtime_invoke so a
          * handler exception is caught here instead of unwinding through ord_apply and the rig's Update hook */
@@ -1122,7 +1196,7 @@ static int dispatch_event(Obj ev) {
         if (exc) { rig_log("ord: %s handler threw %s", cls_name(ev), cls_name(exc)); return -20; }
         return 0;
     }
-    if (dict_ref_get(AT(eq, 0x30, Obj), type)) {              /* async handler: queue (runs in EventQueue's coroutine) */
+    if (dict_ref_get(ATF(eq, "Refactor.Main", "EventQueue", "_asyncEventHandlerMap", 0x30, Obj), type)) {              /* async handler: queue (runs in EventQueue's coroutine) */
         F(VA_EQ_ADDEVENT, void (*)(Obj, Obj, void *))(eq, ev, NULL);
         return 0;
     }
@@ -1141,7 +1215,7 @@ static Obj party_ctx(const ord_msg *m) {
         F(VA_PARTY_CTOR, void (*)(Obj, void *))(party_obj, NULL);
     }
     F(VA_PARTY_REPLACE, void (*)(Obj, Obj, void *))(party_obj, g_lguid_new(m->party, m->nparty), NULL);
-    AT(party_obj, 0x18, uint8_t) = m->party_active;
+    ATF(party_obj, "Refactor.UI", "ExpeditionPlanPartyContext", "<IsActive>k__BackingField", 0x18, uint8_t) = m->party_active;
     return party_obj;
 }
 /* Recruit: unit Guids on the map before the handler; new ones after it go to the recruit hook */
@@ -1176,9 +1250,10 @@ static int apply_msg(ord_msg *m, int player) {
     case ORD_K_EVENT: {
         if (m->ev->flags & ORD_EF_RAYCAST) { ray_active = 1; ray_unit = m->has_ray ? g_ent_find(map, &m->ray) : NULL; }
         Obj ih = item_handler(), saved_party = NULL;
-        if ((m->ev->flags & ORD_EF_PARTY) && ih) {           /* ItemEventHandler._expeditionPlanPartyReader (+0x68) */
+        int oparty = RFO("Refactor.Main.Event", "ItemEventHandler", "_expeditionPlanPartyReader", 0x68);
+        if ((m->ev->flags & ORD_EF_PARTY) && ih) {           /* ItemEventHandler._expeditionPlanPartyReader (+0x68/+0x78) */
             Obj pc = party_ctx(m);
-            if (pc) { saved_party = AT(ih, 0x68, Obj); SETREF(ih, (char *)ih + 0x68, pc); }
+            if (pc) { saved_party = AT(ih, oparty, Obj); SETREF(ih, (char *)ih + oparty, pc); }
         }
         ord_guid it;
         if (event_item(m->ev, m->evobj, map, &it) && !item_allowed(player, &it)) {   /* same answer on every peer */
@@ -1194,44 +1269,54 @@ static int apply_msg(ord_msg *m, int player) {
                 for (int i = 0; i < m->ctx.nsel; i++)
                     if (is_cls(g_ent_find(map, &m->ctx.sel[i]), "BuildingEntity")) { Guid g; memcpy(&g, &m->ctx.sel[i], 16); craft_owner_set(&g, player); break; }
         }
-        if (saved_party) SETREF(ih, (char *)ih + 0x68, saved_party);
+        if (saved_party) SETREF(ih, (char *)ih + oparty, saved_party);
         ray_active = 0; ray_unit = NULL;
         break;
     }
     case ORD_K_MODE_CLICK: case ORD_K_MODE_DRAG: {
         Obj proc = mode_proc(m->mode), c = ctc();
         if (!is_cls(proc, mode_cls[m->mode]) || !c) { rc = -11; break; }
-        Obj skey = AT(c, 0x18, Obj); int32_t srot = AT(c, 0x20, int32_t), sdx = AT(c, 0x24, int32_t), sdy = AT(c, 0x28, int32_t);
-        uint8_t sfree = AT(c, 0x10, uint8_t), screep = AT(c, 0x11, uint8_t);
-        SETREF(c, (char *)c + 0x18, m->has_ckey ? g_str_new(m->key) : NULL);
-        AT(c, 0x20, int32_t) = m->rotation; AT(c, 0x24, int32_t) = m->dsx; AT(c, 0x28, int32_t) = m->dsy;
-        AT(c, 0x10, uint8_t) = 0; AT(c, 0x11, uint8_t) = 0;            /* cheat modes never replay */
+        int ofree = RFO("Refactor", "ConstructionTargetControl", "_isFreeConstructionMode", 0x10);
+        int ocreep = RFO("Refactor", "ConstructionTargetControl", "_isRemoveFloorCreepClearMode", 0x11);
+        int okey = RFO("Refactor", "ConstructionTargetControl", "_constructionKey", 0x18);
+        int orot = RFO("Refactor", "ConstructionTargetControl", "_constructionRotation", 0x20);
+        int ods = RFO("Refactor", "ConstructionTargetControl", "_dragStartPos", 0x24);
+        Obj skey = AT(c, okey, Obj); int32_t srot = AT(c, orot, int32_t), sdx = AT(c, ods, int32_t), sdy = AT(c, ods + 4, int32_t);
+        uint8_t sfree = AT(c, ofree, uint8_t), screep = AT(c, ocreep, uint8_t);
+        SETREF(c, (char *)c + okey, m->has_ckey ? g_str_new(m->key) : NULL);
+        AT(c, orot, int32_t) = m->rotation; AT(c, ods, int32_t) = m->dsx; AT(c, ods + 4, int32_t) = m->dsy;
+        AT(c, ofree, uint8_t) = 0; AT(c, ocreep, uint8_t) = 0;            /* cheat modes never replay */
         V2I a = { m->x, m->y }, b = { m->x2, m->y2 };
         if (m->mode == 3) {                                  /* pick-up designation: the issuer's units only */
             if (m->kind == ORD_K_MODE_CLICK) pickup_area_add(map, a.x, a.y, a.x, a.y, player);
             else pickup_area_add(map, a.x, a.y, b.x, b.y, player);
         }
         if (m->kind == ORD_K_MODE_CLICK) o_mclick[m->mode](proc, a, m->shift, NULL);
-        else o_mdrag[m->mode](proc, a, b, NULL);
-        SETREF(c, (char *)c + 0x18, skey);
-        AT(c, 0x20, int32_t) = srot; AT(c, 0x24, int32_t) = sdx; AT(c, 0x28, int32_t) = sdy;
-        AT(c, 0x10, uint8_t) = sfree; AT(c, 0x11, uint8_t) = screep;
+        else if (rig_is_ref_build()) ((mode_drag_fn)o_mdrag[m->mode])(proc, a, b, NULL);
+        else ((mode_drag_v2_fn)o_mdrag[m->mode])(proc, a, b, m->shift != 0, NULL);
+        SETREF(c, (char *)c + okey, skey);
+        AT(c, orot, int32_t) = srot; AT(c, ods, int32_t) = sdx; AT(c, ods + 4, int32_t) = sdy;
+        AT(c, ofree, uint8_t) = sfree; AT(c, ocreep, uint8_t) = screep;
         break;
     }
     case ORD_K_MOVE_ALL: case ORD_K_MOVE_TRY: case ORD_K_WP_RESERVE: case ORD_K_WP_CLEAR: {
         Obj fl = command_flow(); Obj sc = sel_container();
         if (!fl || !sc) { rc = -11; break; }
         V2I p = { m->x, m->y };
-        if (m->kind == ORD_K_MOVE_ALL) o_move_all(AT(fl, 0x18, Obj), sc, p, NULL);
-        else if (m->kind == ORD_K_MOVE_TRY) o_move_try(AT(fl, 0x18, Obj), sc, NULL);
-        else if (m->kind == ORD_K_WP_RESERVE) o_wp_reserve(AT(fl, 0x20, Obj), sc, p, NULL);
-        else o_wp_clear(AT(fl, 0x20, Obj), sc, NULL);
+        Obj mv = ATF(fl, "Refactor.Control", "CommandFlow", "_move", 0x18, Obj);
+        Obj wp = ATF(fl, "Refactor.Control", "CommandFlow", "_waypoint", 0x20, Obj);
+        if (m->kind == ORD_K_MOVE_ALL) o_move_all(mv, sc, p, NULL);
+        else if (m->kind == ORD_K_MOVE_TRY) o_move_try(mv, sc, NULL);
+        else if (m->kind == ORD_K_WP_RESERVE) o_wp_reserve(wp, sc, p, NULL);
+        else o_wp_clear(wp, sc, NULL);
         break;
     }
     case ORD_K_RUN: case ORD_K_ACTION: case ORD_K_MOVE_NEAR: {
         Obj rn = runner();
         if (!rn) { rc = -11; break; }
-        Obj action = AT(rn, 0x18, Obj), check = AT(rn, 0x10, Obj), move = AT(rn, 0x20, Obj);
+        Obj action = ATF(rn, "Refactor.Control", "InteractionRunner", "_action", 0x18, Obj);
+        Obj check = ATF(rn, "Refactor.Control", "InteractionRunner", "_check", 0x10, Obj);
+        Obj move = ATF(rn, "Refactor.Control", "InteractionRunner", "_move", 0x20, Obj);
         V2I p = { m->x, m->y };
         if (m->kind == ORD_K_MOVE_NEAR) {
             Obj u = g_ent_find(map, &m->unit);
@@ -1293,7 +1378,7 @@ static int apply_msg(ord_msg *m, int player) {
         Obj buf = observer_buffer();
         if (!buf) { rc = -11; break; }
         Obj o = hold(obj_new(TI_INPUT_OBSERVER));
-        AT(o, 0x10, int32_t) = m->input_type;
+        ATF(o, "Refactor.ObserverDriven", "InputObserver", "InputType", 0x10, int32_t) = m->input_type;
         o_obs_record(buf, o, NULL);
         break;
     }
@@ -1340,6 +1425,14 @@ int  ord_executing(void) { return executing; }
 void ord_get_stats(ord_stats *out) { *out = st; }
 
 void ord_install(void) {
+    int ref = rig_is_ref_build();
+    void *h_run = ref ? (void *)h_run_v1 : (void *)h_run_v2;
+    void *h_gather_drag = ref ? (void *)h_gather_drag_v1 : (void *)h_gather_drag_v2;
+    void *h_cancel_drag = ref ? (void *)h_cancel_drag_v1 : (void *)h_cancel_drag_v2;
+    void *h_pickup_drag = ref ? (void *)h_pickup_drag_v1 : (void *)h_pickup_drag_v2;
+    void *h_demolish_drag = ref ? (void *)h_demolish_drag_v1 : (void *)h_demolish_drag_v2;
+    void *h_build_drag = ref ? (void *)h_build_drag_v1 : (void *)h_build_drag_v2;
+    void *h_try_craft = ref ? (void *)h_try_craft_v1 : (void *)h_produce_craft;
     struct { uintptr_t va; void *h; void **o; const char *who; } hk[] = {
         { VA_B8_0, h_b8_0, (void **)&o_b8_0, "ord InputDispatcher.b__8_0" },
         { VA_EQ_B2, h_b2, (void **)&o_b2, "ord EventQueue.b__2" },
@@ -1349,7 +1442,7 @@ void ord_install(void) {
         { VA_MOVE_NEAR, h_move_near, (void **)&o_move_near, "ord MoveOrder.Near" },
         { VA_WP_RESERVE, h_wp_reserve, (void **)&o_wp_reserve, "ord WaypointOrder.Reserve" },
         { VA_WP_CLEAR, h_wp_clear, (void **)&o_wp_clear, "ord WaypointOrder.ClearWayPoint" },
-        { VA_RUN, h_run, (void **)&o_run, "ord InteractionRunner.Run" },
+        { VA_RUN, h_run, &o_run_raw, "ord InteractionRunner.Run" },
         { VA_EXECUTE, h_execute, (void **)&o_execute, "ord ActionOrder.Execute" },
         { VA_USE_SKILL, h_use_skill, (void **)&o_use_skill, "ord UseSkillMode.UseSkill" },
         { VA_SEL_SPECIFIC, h_sel_specific, (void **)&o_sel_specific, "ord EntityTargetSelector.SpecificTarget" },
@@ -1364,18 +1457,18 @@ void ord_install(void) {
         { VA_OBS_RECORD, h_obs_record, (void **)&o_obs_record, "ord ObserverAggregator.Record" },
         { VA_TRADE_COMMIT, h_trade_commit, (void **)&o_trade_commit, "ord TradeHelper.TryCommit" },
         { VA_GATHER_CLICK, h_gather_click, (void **)&o_mclick[1], "ord GatheringMode.LeftClickInteraction" },
-        { VA_GATHER_DRAG, h_gather_drag, (void **)&o_mdrag[1], "ord GatheringMode.DragSelection" },
+        { VA_GATHER_DRAG, h_gather_drag, &o_mdrag[1], "ord GatheringMode.DragSelection" },
         { VA_CANCEL_CLICK, h_cancel_click, (void **)&o_mclick[2], "ord CancelMode.LeftClickInteraction" },
-        { VA_CANCEL_DRAG, h_cancel_drag, (void **)&o_mdrag[2], "ord CancelMode.DragSelection" },
+        { VA_CANCEL_DRAG, h_cancel_drag, &o_mdrag[2], "ord CancelMode.DragSelection" },
         { VA_PICKUP_CLICK, h_pickup_click, (void **)&o_mclick[3], "ord PickUpMode.LeftClickInteraction" },
-        { VA_PICKUP_DRAG, h_pickup_drag, (void **)&o_mdrag[3], "ord PickUpMode.DragSelection" },
+        { VA_PICKUP_DRAG, h_pickup_drag, &o_mdrag[3], "ord PickUpMode.DragSelection" },
         { VA_DEMOLISH_CLICK, h_demolish_click, (void **)&o_mclick[4], "ord DemolitionMode.LeftClickInteraction" },
-        { VA_DEMOLISH_DRAG, h_demolish_drag, (void **)&o_mdrag[4], "ord DemolitionMode.DragSelection" },
+        { VA_DEMOLISH_DRAG, h_demolish_drag, &o_mdrag[4], "ord DemolitionMode.DragSelection" },
         { VA_BUILD_CLICK, h_build_click, (void **)&o_mclick[5], "ord ConstructionMode.LeftClickInteraction" },
-        { VA_BUILD_DRAG, h_build_drag, (void **)&o_mdrag[5], "ord ConstructionMode.DragSelection" },
+        { VA_BUILD_DRAG, h_build_drag, &o_mdrag[5], "ord ConstructionMode.DragSelection" },
         { VA_PICKUP_EVENT, h_pickup_event, (void **)&o_pickup_event, "ord ItemEventHandler.OnEvent(PickUpItemRequested)" },
         { VA_TASK_AVAILABLE, h_task_available, (void **)&o_task_available, "ord TaskAssignableHelper.IsAvailable" },
-        { VA_TRY_CRAFT, h_try_craft, (void **)&o_try_craft, "ord TaskFinishEventHandler.TryCraft" },
+        { VA_TRY_CRAFT, h_try_craft, &o_try_craft_raw, "ord TaskFinishEventHandler.TryCraft" },
     };
     int bad = 0;
     for (size_t i = 0; i < sizeof hk / sizeof hk[0]; i++) bad |= rig_hook(hk[i].va, hk[i].h, hk[i].o, hk[i].who) != 0;
@@ -1400,14 +1493,15 @@ int ord_debug_select(int map, const uint8_t (*g)[16], int n, int group) {
     int k = 0;
     for (int i = 0; i < n; i++) { Obj e = g_ent_find(map, (const ord_guid *)g[i]); if (e) SETREF(a, (char *)a + 0x20 + (k++) * 8, e); }
     SETREF(l, (char *)l + 0x10, a); AT(l, 0x18, int32_t) = k; AT(l, 0x1C, int32_t) = 1;
-    AT(sc, 0x10, int32_t) = group; SETREF(sc, (char *)sc + 0x18, l);
+    ATF(sc, "Refactor.Main.Processor", "SelectDataContainer", "_selectGroup", 0x10, int32_t) = group;
+    SETREF(sc, (char *)sc + RFO("Refactor.Main.Processor", "SelectDataContainer", "_selectedEntities", 0x18), l);
     return k;
 }
 /* unitsel B2: replace the local selection with these units through the stock SelectProcessor (Select 0xD54B7C, Clear
    0xD54C84 when n is 0): the selection view (rings, unit panel) follows, as after a player's own click. Local UI only:
    never inside a step or a replay. 0 = done, -1 no processor. */
 int ord_select_units(int map, const uint8_t (*g)[16], int n) {
-    Obj p = pc_handler(); Obj sp = p ? AT(p, 0x28, Obj) : NULL;      /* PlayerControlEventHandler._selectProcessor */
+    Obj p = pc_handler(); Obj sp = p ? ATF(p, "Refactor.Main.Event", "PlayerControlEventHandler", "_selectProcessor", 0x28, Obj) : NULL;      /* PlayerControlEventHandler._selectProcessor */
     if (!is_cls(sp, "SelectProcessor") || executing) return -1;
     if (n <= 0) { F(0xD54C84, void (*)(Obj, void *))(sp, NULL); return 0; }
     Obj l = obj_new(TI_LIST_IENTITY);
@@ -1422,13 +1516,13 @@ int ord_select_units(int map, const uint8_t (*g)[16], int n) {
 /* PvP test (E7b, rig pvp_selgroup): a left click's selection of one unit, through SelectProcessor.Select (hooked: the same
    path as a click, ui_game.c + pvp_select_after); returns the selection group after it (3003 my units, 3001 enemy view) */
 int ord_debug_click_select(int map, const uint8_t g[16]) {
-    Obj ih = item_handler(); Obj sp = ih ? AT(ih, 0x38, Obj) : NULL; Obj sc = sel_container();
+    Obj ih = item_handler(); Obj sp = ih ? ATF(ih, "Refactor.Main.Event", "ItemEventHandler", "_selectProcessor", 0x38, Obj) : NULL; Obj sc = sel_container();
     if (!is_cls(sp, "SelectProcessor") || !sc) return -1;
     Obj e = g_ent_find(map, (const ord_guid *)g); if (!e) return -2;
     Obj l = obj_new(TI_LIST_IENTITY); Obj a = arr_new(md(TI_IENTITY), 4);
     SETREF(a, (char *)a + 0x20, e); SETREF(l, (char *)l + 0x10, a); AT(l, 0x18, int32_t) = 1; AT(l, 0x1C, int32_t) = 1;
     F(0xD54B7C, void (*)(Obj, Obj, void *))(sp, l, NULL);                  /* SelectProcessor.Select */
-    return AT(sc, 0x10, int32_t);
+    return ATF(sc, "Refactor.Main.Processor", "SelectDataContainer", "_selectGroup", 0x10, int32_t);
 }
 int ord_debug_selection(uint8_t (*out)[16], int max, int *group) {
     ord_ctx c; ctx_capture(&c, NULL);
@@ -1438,6 +1532,6 @@ int ord_debug_selection(uint8_t (*out)[16], int max, int *group) {
     return n;
 }
 void *ord_debug_skill_component(void *unit) {
-    Obj p = pc_handler(); Obj ec = p ? AT(p, 0x18, Obj) : NULL;
+    Obj p = pc_handler(); Obj ec = p ? ATF(p, "Refactor.Main.Event", "PlayerControlEventHandler", "_entityComponent", 0x18, Obj) : NULL;
     return (ec && unit) ? F(VA_GET_COMPONENT_OF, Obj (*)(Obj, Obj, void *))(ec, unit, md(MI_GETCOMP_SKILL)) : NULL;
 }

@@ -25,11 +25,12 @@ GUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 ZERO = '00000000-0000-0000-0000-000000000000'
 HUB_NAME = 'Foreign Expedition Hub'
 STOCK_SECTIONS = ['EntityContainerSaveData', 'EntityComponentSaveData', 'CampaignSaveHeader', 'CampaignSettingSaveData',
-                  'CampaignRandomSaveData', 'AnimationStateSaveData', 'RawMapContainerSaveData', 'RawBaseSaveData',
-                  'RawDungeonSaveData', 'PlayerUnitsSaveData', 'ResearchSaveData', 'ClanSaveData', 'EnvironmentSaveData',
-                  'TimeSaveData', 'TaskContainerSaveData', 'QuestContainerSaveData', 'FarmingCropSaveData', 'BedOwnerSaveData',
-                  'GraveOwnerSave', 'EventSaveData', 'ReportSaveData', 'RecreationSaveData', 'DecisionSaveData',
-                  'StoragePolicySaveData']                     # the top-level keys of base_25846389.json (stock 0.4.29 save)
+                  'CampaignRandomSaveData', 'AnimationStateSaveData', 'CaptureSaveData', 'RawMapContainerSaveData',
+                  'RawBaseSaveData', 'RawDungeonSaveData', 'PlayerUnitsSaveData', 'ResearchSaveData', 'ClanSaveData',
+                  'EnvironmentSaveData', 'TimeSaveData', 'TaskContainerSaveData', 'QuestContainerSaveData',
+                  'FarmingCropSaveData', 'BedOwnerSaveData', 'GraveOwnerSave', 'EventSaveData', 'ReportSaveData',
+                  'RecreationSaveData', 'DecisionSaveData', 'StoragePolicySaveData', 'CombatLogSaveData',
+                  'ExpeditionItemSaveData']                     # stock save sections (0.4.29 + 0.4.38)
 
 
 def comp(comps, t):
@@ -122,8 +123,16 @@ def main():
     s.get('ReportSaveData', {}).get('LevelUpTimeData', {}).get('UnitExpMaxStamp', {}).clear()
     s['BedOwnerSaveData']['BedOwnerMap'] = {}
     s['GraveOwnerSave']['GraveOwnerMap'] = {}                 # a grave's owner is a unit (dead); the grave itself stays
-    rec = s.get('RecreationSaveData', {}).get('Recreations') or []
-    s['RecreationSaveData']['Recreations'] = [r for r in rec if r.get('PerformerGuid') in alive and r.get('TargetBuilding') in alive]
+    if isinstance(s.get('RecreationSaveData'), dict):
+        rec = s['RecreationSaveData'].get('Recreations') or []
+        s['RecreationSaveData']['Recreations'] = [r for r in rec if r.get('PerformerGuid') in alive and r.get('TargetBuilding') in alive]
+    if isinstance(s.get('CaptureSaveData'), dict) and isinstance(s['CaptureSaveData'].get('Captures'), list):
+        s['CaptureSaveData']['Captures'] = [c for c in s['CaptureSaveData']['Captures'] if c.get('TargetGuid') in alive]
+    if isinstance(s.get('ExpeditionItemSaveData'), dict) and isinstance(s['ExpeditionItemSaveData'].get('AmmoConsumed'), dict):
+        s['ExpeditionItemSaveData']['AmmoConsumed'] = {g: v for g, v in s['ExpeditionItemSaveData']['AmmoConsumed'].items() if g in alive}
+    if isinstance(s.get('CombatLogSaveData'), dict):
+        s['CombatLogSaveData']['ActiveRun'] = None
+        s['CombatLogSaveData']['CompletedSummaries'] = []
     for ev in (s.get('EventSaveData', {}).get('EventSourceData', {}).get('EventInstanceSaveData') or {}).values():
         if isinstance(ev, dict) and isinstance(ev.get('TargetUnits'), list):
             ev['TargetUnits'] = [g for g in ev['TargetUnits'] if g in alive]

@@ -76,9 +76,9 @@ static int npages(void) { return uf_n ? (uf_n + UF_ROWS - 1) / UF_ROWS : 1; }
 
 static void uf_build(Obj v) {
     if (!scan_done) assets_scan_now();
-    Obj src = AT(v, 0x70, Obj);                                             /* Report bug: button template (as the lobby) */
+    Obj src = ATF(v, "Refactor.UI", "SystemMenuView", "_reportBugButton", 0x70, Obj); /* Report bug: button template (as the lobby) */
     if (!u_alive(src)) return;
-    Obj tpl_img = first_image(u_tr(src), 0), tpl_txt = AT(src, 0x28, Obj);
+    Obj tpl_img = first_image(u_tr(src), 0), tpl_txt = ATF(src, "Refactor.UI", "SubUI_SystemMenuButton", "_buttonName", 0x28, Obj);
     #define PX(x) ((x) - UF_W / 2)
     #define PY(y) (UF_H / 2 - (y))
     Obj root = mk_img(tpl_img, u_tr(v), -1, (Col){ 0, 0, 0, 0 }, 0, 0, UF_W, UF_H);
@@ -299,9 +299,9 @@ float ui_friends_lobby_note(float x, float y, float w, int steam) {
     if (!u_alive(root)) return 0;
     if (!steam) { Obj n = uo(h_note); if (n) u_active(n, false); return 0; }
     if (u_gc_get(h_note_root) != root || !uo(h_note)) {
-        Obj v = esc_view(), src = v ? AT(v, 0x70, Obj) : NULL;
+        Obj v = esc_view(), src = v ? ATF(v, "Refactor.UI", "SystemMenuView", "_reportBugButton", 0x70, Obj) : NULL;
         if (!u_alive(src)) return 0;
-        KEEP(h_note, mk_txt(AT(src, 0x28, Obj), u_tr(root), 0, 13, 514, 0, x, y, w, 20, C_SUB));
+        KEEP(h_note, mk_txt(ATF(src, "Refactor.UI", "SubUI_SystemMenuButton", "_buttonName", 0x28, Obj), u_tr(root), 0, 13, 514, 0, x, y, w, 20, C_SUB));
         KEEP(h_note_root, root);
     }
     Obj n = uo(h_note);

@@ -254,8 +254,8 @@ static const char *pv_tipf(int r) { return pvpr_row(r) >= 0 ? pvpr_ui_tip(pvpr_r
 
 static void pv_build(Obj v) {
     if (!scan_done) assets_scan_now();
-    Obj src = AT(v, 0x70, Obj); if (!u_alive(src)) return;
-    Obj tpl_img = first_image(u_tr(src), 0), tpl_txt = AT(src, 0x28, Obj);
+    Obj src = ATF(v, "Refactor.UI", "SystemMenuView", "_reportBugButton", 0x70, Obj); if (!u_alive(src)) return;
+    Obj tpl_img = first_image(u_tr(src), 0), tpl_txt = ATF(src, "Refactor.UI", "SubUI_SystemMenuButton", "_buttonName", 0x28, Obj);
     const float W = PV_W, H = PV_H;
     #define PX(x) ((x) - W / 2)
     #define PY(y) (H / 2 - (y))
@@ -414,8 +414,8 @@ static void pv_refresh(void) {
             float cx = x0 + PV_COLW / 2 - PV_W / 2.0f - 1.5f * 82 + 82 * shown_u++;
             place(fr, cx, H2 - (top + 32 + 4 + 22), 44, 44); u_active(fr, true);
             Obj sp = NULL;
-            for (int q = 0; q < nparts; q++) { Obj pt = AT((char *)parr + 0x20, q * 8, Obj); if (u_alive(pt) && AT(pt, 0x228, Obj) == u) {
-                Obj im = AT(pt, 0x140, Obj); sp = mm_is(im, K_IMG) ? F(0x5266F04, Obj (*)(Obj, void *))(im, NULL) : NULL; break; } }
+            for (int q = 0; q < nparts; q++) { Obj pt = AT((char *)parr + 0x20, q * 8, Obj); if (u_alive(pt) && ATF(pt, "Refactor.UI", "SubUI_UnitShortCutParts", "_owner", 0x228, Obj) == u) {
+                Obj im = ATF(pt, "Refactor.UI", "SubUI_UnitShortCutParts", "_portraitImage", 0x140, Obj); sp = mm_is(im, K_IMG) ? F(0x5266F04, Obj (*)(Obj, void *))(im, NULL) : NULL; break; } }
             Obj inner = mm_is(u_tr(fr), K_TR) && F(0x510EAE4, int (*)(Obj, void *))(u_tr(fr), NULL) > 0 ? F(0x510FC60, Obj (*)(Obj, int, void *))(u_tr(fr), 0, NULL) : NULL;
             Obj inim = inner ? image_of(inner) : NULL;
             if (inim) img_set(inim, u_alive(sp) ? sp : NULL, u_alive(sp) ? C_WHITE : C_ROW2);
@@ -647,8 +647,8 @@ static void br_read_units(int k) {
     jfree(sv);
 }
 static void br_build(Obj v) {
-    Obj src = AT(v, 0x70, Obj); if (!u_alive(src)) return;
-    Obj tpl_img = first_image(u_tr(src), 0), tpl_txt = AT(src, 0x28, Obj);
+    Obj src = ATF(v, "Refactor.UI", "SystemMenuView", "_reportBugButton", 0x70, Obj); if (!u_alive(src)) return;
+    Obj tpl_img = first_image(u_tr(src), 0), tpl_txt = ATF(src, "Refactor.UI", "SubUI_SystemMenuButton", "_buttonName", 0x28, Obj);
     const float W = BR_W, H = 700;
     #define BX(x) ((x) - W / 2)
     #define BY(y) (H / 2 - (y))
@@ -787,10 +787,12 @@ static void hud_build(void) {
     Obj ty = kc ? F(0x6F97AC, Obj (*)(void *))(F(0x6F8C9C, void *(*)(void *))(kc)) : NULL;
     Obj comp = ty && tr ? F(0x50EDA7C, Obj (*)(Obj, Obj, void *))(tr, ty, NULL) : NULL;
     if (!u_alive(comp)) { rig_log("pvp ui: boss bar copy has no BossHUDView"); return; }
-    Obj name = AT(comp, 0x30, Obj), head = AT(comp, 0x38, Obj), body = AT(comp, 0x40, Obj);
+    Obj name = ATF(comp, "Refactor", "BossHUDView", "_bossNameText", 0x30, Obj);
+    Obj head = ATF(comp, "Refactor", "BossHUDView", "_headHP", 0x38, Obj);
+    Obj body = ATF(comp, "Refactor", "BossHUDView", "_bodyHP", 0x40, Obj);
     if (u_alive(name)) das_key_set(name, false);                         /* DASText._useTextKey off: our text stays */
     if (mm_is(comp, K_BEH)) F(0x50ECEA0, void (*)(Obj, bool, void *))(comp, false, NULL);   /* the copy never runs the boss code */
-    Obj aff = AT(comp, 0x48, Obj); if (u_alive(aff)) u_active(aff, false);
+    Obj aff = ATF(comp, "Refactor", "BossHUDView", "_affecterUI", 0x48, Obj); if (u_alive(aff)) u_active(aff, false);
     u_gc_free(h_hud); h_hud = u_gc_new(cl); u_gc_free(h_hud_name); h_hud_name = u_alive(name) ? u_gc_new(name) : 0;
     u_gc_free(h_hud_bar[0]); h_hud_bar[0] = u_alive(head) ? u_gc_new(head) : 0;
     u_gc_free(h_hud_bar[1]); h_hud_bar[1] = u_alive(body) ? u_gc_new(body) : 0;
@@ -998,8 +1000,8 @@ static void hud_click(const pvp_state *s) {                             /* every
 
 /* ---- result window (after the match, back in the world): on the Esc menu's root, like the PvP window */
 static void pr_build(Obj v) {
-    Obj src = AT(v, 0x70, Obj); if (!u_alive(src)) return;
-    Obj tpl_img = first_image(u_tr(src), 0), tpl_txt = AT(src, 0x28, Obj);
+    Obj src = ATF(v, "Refactor.UI", "SystemMenuView", "_reportBugButton", 0x70, Obj); if (!u_alive(src)) return;
+    Obj tpl_img = first_image(u_tr(src), 0), tpl_txt = ATF(src, "Refactor.UI", "SubUI_SystemMenuButton", "_buttonName", 0x28, Obj);
     const float W = PR_W, H = 360;
     Obj root = mk_img(tpl_img, u_tr(v), -1, (Col){ 0, 0, 0, 0 }, 0, 0, W, H); if (!root) return;
     Obj R = u_tr(root);
@@ -1095,12 +1097,12 @@ static void pvp_ui_frame(const mpm_obs *o) {
         /* the Esc entry: a Report bug clone above Quit, in a multiplayer game with no match set up */
         Obj eb0 = pvb(PVB_ESC);
         if (!eb0 && eb(MPB_LEAVE)) {
-            Obj src = AT(v, 0x70, Obj);
+            Obj src = ATF(v, "Refactor.UI", "SystemMenuView", "_reportBugButton", 0x70, Obj);
             Obj b = u_instantiate(src, u_tr_parent(u_tr(src)));
-            if (u_alive(b)) { if (mm_is(b, K_SMB)) F(0xF2DB60, void (*)(Obj, Obj, void *))(b, NULL, NULL); AT(b, 0x30, Obj) = NULL;
+            if (u_alive(b)) { if (mm_is(b, K_SMB)) F(0xF2DB60, void (*)(Obj, Obj, void *))(b, NULL, NULL); ATF(b, "Refactor.UI", "SubUI_SystemMenuButton", "_onButtonClicked", 0x30, Obj) = NULL;
                               u_set_sibling(u_tr(b), u_sibling(u_tr(eb(MPB_LEAVE)))); h_pvb[PVB_ESC] = u_gc_new(b); eb0 = b; }
         }
-        if (eb0) { int show = ingame && s->phase == PVP_OFF && !pv_open && !pr_open; u_active(eb0, show); if (show) cmt_set(AT(eb0, 0x28, Obj), TR("PvP Match")); }
+        if (eb0) { int show = ingame && s->phase == PVP_OFF && !pv_open && !pr_open; u_active(eb0, show); if (show) cmt_set(ATF(eb0, "Refactor.UI", "SubUI_SystemMenuButton", "_buttonName", 0x28, Obj), TR("PvP Match")); }
         if (pv_open && frames % 15 == 0) pv_refresh();
         if (frames % 15 == 0) { if (br_open) win_fit(pvt(h_br_root), &br_k, "Bring Units window"); if (pr_open) win_fit(pvt(h_pr_root), &pr_k, "result window"); }   /* M5 */
     } else { pv_open = 0; pr_open = 0; br_open = 0; br_lobby = 0; }

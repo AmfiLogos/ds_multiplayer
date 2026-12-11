@@ -1021,8 +1021,9 @@ Obj esc_view(void) {
     return find_view(&h_esc, &k_esc, "Refactor.UI", "SystemMenuView");
 }
 static Obj popups(void) {                               /* MainFlow._eventHandler -> CampaignLoadingEventHandler -> _popUpUIs */
-    Obj eh = mf ? AT(mf, 0x50, Obj) : NULL, cl = eh ? AT(eh, 0x28, Obj) : NULL;
-    return cl ? AT(cl, 0xF0, Obj) : NULL;
+    Obj eh = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_eventHandler", 0x50, Obj) : NULL;
+    Obj cl = eh ? ATF(eh, "Refactor.Main.Event", "EventHandler", "<CampaignLoadingEventHandler>k__BackingField", 0x28, Obj) : NULL;
+    return cl ? ATF(cl, "Refactor.Main.Event", "CampaignLoadingEventHandler", "_popUpUIs", 0xF0, Obj) : NULL;
 }
 static int popup_state(int type) {                      /* 1 open, 0 closed, -1 no popup container here */
     Obj p = popups();
@@ -1098,7 +1099,7 @@ static uintptr_t h_anyf, h_slv, h_namefield; static void *k_anyf, *k_slv;
 static int primed;
 char my_name[64];                                                   /* current name (typed / file / Steam / "Player 4821") */
 static Obj field_source(const char **from) {
-    Obj slv = find_view_now(&h_slv, &k_slv, "Refactor", "SaveLoadView", true), fld = slv ? AT(slv, 0xB8, Obj) : NULL;   /* immediate: self-paced (fields_find) */
+    Obj slv = find_view_now(&h_slv, &k_slv, "Refactor", "SaveLoadView", true), fld = slv ? ATF(slv, "Refactor", "SaveLoadView", "_saveNameInputField", 0xB8, Obj) : NULL;   /* immediate: self-paced (fields_find) */
     *from = "the load list's name field";
     if (!u_alive(fld)) { Obj cs = find_view_now(&h_cs, &k_cs, "Refactor.UI", "SubUI_CampaignSetting", true); fld = cs ? AT(cs, 0x30, Obj) : NULL; *from = "the new-campaign name field"; }
     if (!u_alive(fld)) { fld = find_view_now(&h_anyf, &k_anyf, "TMPro", "TMP_InputField", true); *from = "a scene TMP_InputField"; }
@@ -2477,11 +2478,11 @@ static void (*o_slot_set)(Obj, const void *, bool, Obj, void *);
 static void h_slot_set(Obj self, const void *hdr, bool inter, Obj act, void *mi) {
     o_slot_set(self, hdr, inter, act, mi);
     if (!hdr || !self) return;
-    Guid g; memcpy(&g, hdr, 16);                                           /* CampaignSaveHeader.CampaignGuid @0x0 (header by reference) */
+    Guid g; memcpy(&g, (const char *)hdr + RVFO("Refactor", "CampaignSaveHeader", "CampaignGuid", 0), 16); /* CampaignSaveHeader.CampaignGuid (0x0 on 25846389, 0x8 on 27316807) */
     char gs[40]; guid_str(g, gs); char nm[MPM_TAG_NAMES][32];
     tag_slot_seen(self, gs);
     if (tag_get(gs, nm) < 0) return;
-    Obj t = AT(self, 0x38, Obj);                                            /* _titleText */
+    Obj t = ATF(self, "Refactor.UI", "SubUI_SaveFileButton", "_titleText", 0x38, Obj); /* _titleText */
     char cur[256] = ""; str_utf8(tmp_get(t), cur, sizeof cur);
     char tg[96]; snprintf(tg, sizeof tg, "  <color=#8FC4FF>[%s]</color>", TR("Multiplayer"));
     if (strstr(cur, tg) || strstr(cur, "<color=#8FC4FF>[")) return;
@@ -2798,7 +2799,7 @@ static void notice_frame(const mpm_obs *o) {
     if (o->scene != calm_scene) { calm_scene = o->scene; title_calm = 0; }
     title_calm = (o->scene == 1 && o->title_visible && !o->loading) || (o->scene == 2 && M.state == MPM_FAILED && o->campaign_ready && !o->loading) ? title_calm + 1 : 0;
     if (M.notice[0] && title_calm && o->scene == 2)                         /* a world pop-up (tutorial, story event) draws over the box: */
-        for (int i = 2; i < 30; i++) if (popup_open(i)) { title_calm = 0; break; }   /* show it once they stay closed */
+        for (int i = 2, n_ = rig_is_ref_build() ? 30 : 32; i < n_; i++) if (popup_open(i)) { title_calm = 0; break; }   /* show it once they stay closed */
     if (HM.pending) M.notice[0] = 0;                                        /* the hostmods box says it (hostmods_frame) */
     if (!M.notice[0] || title_calm < 90) return;                            /* the loading curtain is gone (~3 s of title, or of the world) */
     if (M.confirm_leave) return;                                            /* never over the Leave box */
@@ -3287,7 +3288,8 @@ static void pick_frame(const mpm_obs *o) {
     int want = M.state == MPM_PICK_SAVE && o->picker_open;
     if (want && frames % 5 == 0) {
         Obj slv = find_view_x(&h_slv, &k_slv, "Refactor", "SaveLoadView", true);
-        Obj t = slv ? AT(slv, 0x48, Obj) : NULL, lb = slv ? AT(slv, 0xA0, Obj) : NULL, bt = u_alive(lb) ? tmp_below(u_tr(lb), 0) : NULL;
+        Obj t = slv ? ATF(slv, "Refactor", "SaveLoadView", "_saveLoadTitle", 0x48, Obj) : NULL;
+        Obj lb = slv ? ATF(slv, "Refactor", "SaveLoadView", "_loadButton", 0xA0, Obj) : NULL, bt = u_alive(lb) ? tmp_below(u_tr(lb), 0) : NULL;
         if (!u_alive(t)) return;
         if (!pick_on) {
             str_utf8(tmp_get(t), pick_title0, sizeof pick_title0); pick_key0[0] = das_key_on(t);
@@ -5040,7 +5042,7 @@ static int solo_make(char cg[37], char *name, size_t nn) {
     snprintf(name, nn, "%s%s%s", pre, solo_world, post); dsi_utf8_fix_end(name);
     if (mps_copy(sv.path, cg, pre, post, out, sizeof out, err, sizeof err)) { rig_log("mpmenu: single-player copy of %s FAILED: %s", sv.path, err); return -1; }
     int mrc = solo_copy_mods(solo_guid, cg);
-    Obj ld = mf ? AT(mf, 0x180, Obj) : NULL;                                 /* the Load list reads the new save */
+    Obj ld = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignSaveLoader", 0x180, Obj) : NULL; /* the Load list reads the new save */
     if (ld) F(0x812AB8, void (*)(Obj, void *))(ld, NULL);                    /* CampaignSaveLoader.TryRefreshSave */
     solo_made_n++;
     rig_log("mpmenu: single-player copy of world %s: %s -> %s (world %s); mods in worlds.json: %s", solo_guid, sv.path, out, cg,
@@ -5150,7 +5152,7 @@ typedef struct { float x, y, w, h; } URect;
 static float txt_pref_w(Obj t) { return mm_is(t, K_TMP) ? F(0x4F0D81C, float (*)(Obj, void *))(t, NULL) : 0; }   /* TMP_Text.preferredWidth */
 /* the world row as the tag says: name + "Multiplayer · with names" + the "Remove tag" text, or the stock name alone */
 static void tag_case_show(tag_row *r) {
-    Obj cs = u_gc_get(r->row), nt = u_alive(cs) ? AT(cs, 0x28, Obj) : NULL; /* SubUI_SettlerNameCase._nameText */
+    Obj cs = u_gc_get(r->row), nt = u_alive(cs) ? ATF(cs, "Refactor", "SubUI_SettlerNameCase", "_nameText", 0x28, Obj) : NULL; /* SubUI_SettlerNameCase._nameText */
     if (!u_alive(nt)) return;
     Obj name0 = u_gc_get(r->name0), rm = u_gc_get(r->rm);
     char nm[MPM_TAG_NAMES][32]; int n = tag_get(r->guid, nm);
@@ -5209,7 +5211,7 @@ static float tag_end(const tag_geo *g, float pref) {                       /* wh
 /* the link's place facts; 0 = not measurable now. o_n / obst: the row's other shown parts that start right of the link on its
    line (test read-back) */
 static int tag_geom(tag_row *r, tag_geo *g, float obst[][4], int *o_n) {
-    Obj cs = u_gc_get(r->row), nt = u_alive(cs) ? AT(cs, 0x28, Obj) : NULL, rm = u_gc_get(r->rm);
+    Obj cs = u_gc_get(r->row), nt = u_alive(cs) ? ATF(cs, "Refactor", "SubUI_SettlerNameCase", "_nameText", 0x28, Obj) : NULL, rm = u_gc_get(r->rm);
     if (o_n) *o_n = 0;
     if (!u_alive(nt) || !u_on_tree(rm) || !mm_is(u_tr(cs), K_RT) || !mm_is(u_tr(nt), K_RT)) return 0;
     if (!rect_of(rm, g->R) || !rect_of(cs, g->C) || !rect_of(nt, g->N)) return 0;
@@ -5250,7 +5252,7 @@ static int tag_cut_search(Obj nt, const tag_geo *g, const char *pre, const char 
     return best;
 }
 static void tag_keep_in(tag_row *r) {
-    Obj cs = u_gc_get(r->row), nt = u_alive(cs) ? AT(cs, 0x28, Obj) : NULL, rm = u_gc_get(r->rm);
+    Obj cs = u_gc_get(r->row), nt = u_alive(cs) ? ATF(cs, "Refactor", "SubUI_SettlerNameCase", "_nameText", 0x28, Obj) : NULL, rm = u_gc_get(r->rm);
     if (!u_alive(nt) || !u_on_tree(cs)) return;
     char cur[1200]; utf16_to_utf8(tmp_get(nt), cur, sizeof cur);
     if (!u_on_tree(rm)) {                                                   /* tags off: the whole name back */
@@ -5307,9 +5309,9 @@ static void (*o_case_init)(Obj, Obj, const void *, bool, int, Obj, Obj, Obj, voi
 static void h_case_init(Obj self, Obj clan, const void *hdr, bool open, int nb, Obj slots, Obj ng, Obj oc, void *mi) {
     o_case_init(self, clan, hdr, open, nb, slots, ng, oc, mi);
     if (!self || !hdr) return;
-    Guid g; memcpy(&g, hdr, 16); char gs[40]; guid_str(g, gs);              /* CampaignSaveHeader.CampaignGuid (header by reference) */
+    Guid g; memcpy(&g, (const char *)hdr + RVFO("Refactor", "CampaignSaveHeader", "CampaignGuid", 0), 16); char gs[40]; guid_str(g, gs); /* CampaignSaveHeader.CampaignGuid (by reference) */
     tag_row *r = tag_row_of(tcase, self); if (!r) return;
-    Obj nt = AT(self, 0x28, Obj);
+    Obj nt = ATF(self, "Refactor", "SubUI_SettlerNameCase", "_nameText", 0x28, Obj);
     snprintf(r->guid, sizeof r->guid, "%s", gs);
     u_gc_free(r->name0); r->name0 = u_alive(nt) ? u_gc_new(tmp_get(nt)) : 0;   /* the stock text, to put back */
     tag_case_show(r);
@@ -5321,7 +5323,7 @@ static void tag_answer(int confirm) {
     rig_log("mpmenu: Multiplayer tag removed from world %s (%s)", tag_pending, had ? "done" : "there was none");
     for (int i = 0; i < TAG_ROWS; i++) if (!strcmp(tcase[i].guid, tag_pending) && u_alive(u_gc_get(tcase[i].row))) tag_case_show(&tcase[i]);
     for (int i = 0; i < TAG_ROWS; i++) {                                    /* its save rows: the stock title back */
-        Obj sl = u_gc_get(tslot[i].row), tt = u_alive(sl) && !strcmp(tslot[i].guid, tag_pending) ? AT(sl, 0x38, Obj) : NULL;
+        Obj sl = u_gc_get(tslot[i].row), tt = u_alive(sl) && !strcmp(tslot[i].guid, tag_pending) ? ATF(sl, "Refactor.UI", "SubUI_SaveFileButton", "_titleText", 0x38, Obj) : NULL;
         char cur[320] = ""; if (u_alive(tt)) utf16_to_utf8(tmp_get(tt), cur, sizeof cur);
         char *k = strstr(cur, "  <color=#8FC4FF>["); if (k) { *k = 0; tmp_set(tt, cur); }   /* our tag (h_slot_set), any language */
     }
@@ -5371,7 +5373,7 @@ static tag_row *tag_row_find(tag_row *t, Obj row) {                        /* no
 }
 static void lf_apply(Obj slv, const char *why) {
     if (!u_alive(slv)) return;
-    Obj list = AT(slv, 0xE0, Obj), arr = list ? AT(list, 0x10, Obj) : NULL;   /* SaveLoadView._campaignCases (List: _items, _size) */
+    Obj list = ATF(slv, "Refactor", "SaveLoadView", "_campaignCases", 0xE0, Obj), arr = list ? AT(list, 0x10, Obj) : NULL;   /* SaveLoadView._campaignCases (List: _items, _size) */
     int n = list ? AT(list, 0x18, int) : 0, hid = 0, shown = 0;
     char hidden_guid[64][40]; int nh = 0, nmp = 0;
     for (int i = 0; i < n && arr; i++) {                                    /* UX M4: Your save with no multiplayer world shows all */
@@ -5384,7 +5386,7 @@ static void lf_apply(Obj slv, const char *why) {
         Obj cs = AT(arr, 0x20 + 8 * i, Obj); if (!u_alive(cs)) continue;
         tag_row *r = tag_row_find(tcase, cs); if (!r || !r->guid[0]) continue;
         char nm[MPM_TAG_NAMES][32]; int tagged = tag_get(r->guid, nm) >= 0;
-        int show = mpm_list_show(lf_eff(lf_mode), lf_other, tagged, AT(cs, 0xA0, bool));   /* _isCurrentCampaign */
+        int show = mpm_list_show(lf_eff(lf_mode), lf_other, tagged, ATF(cs, "Refactor", "SubUI_SettlerNameCase", "_isCurrentCampaign", 0xA0, bool));   /* _isCurrentCampaign */
         u_active(cs, show);
         if (show) shown++; else { hid++; if (nh < 64) snprintf(hidden_guid[nh++], 40, "%s", r->guid); }
     }
@@ -5425,11 +5427,11 @@ static void lf_band(Obj slv, int on) {
     lf_sv_up = on;
 }
 static void lf_toggle_sync(Obj slv) {
-    Obj tog = u_gc_get(h_lf_tog), box = u_gc_get(h_lf_box), low = AT(slv, 0x98, Obj);   /* _lowLoadPanel */
+    Obj tog = u_gc_get(h_lf_tog), box = u_gc_get(h_lf_box), low = ATF(slv, "Refactor", "SaveLoadView", "_lowLoadPanel", 0x98, Obj);   /* _lowLoadPanel */
     const char *lbl = mpm_list_toggle_label(lf_eff(lf_mode));
     if (!lbl[0]) { u_active(tog, false); u_active(box, false); lf_band(slv, 0); return; }
     if (!u_alive(tog)) {
-        Obj tt = AT(slv, 0x48, Obj);                                        /* _saveLoadTitle (text template) */
+        Obj tt = ATF(slv, "Refactor", "SaveLoadView", "_saveLoadTitle", 0x48, Obj); /* _saveLoadTitle (text template) */
         static uintptr_t hc; static void *kc;
         Obj cn = find_view_x(&hc, &kc, "Refactor.UI", "CommonNoticeView", true);
         Obj lb = cn ? tr_find(u_tr(cn), "Img_BlackLetterBox") : NULL, tpl_img = lb ? image_of(lb) : NULL;
@@ -6021,7 +6023,7 @@ char *mpmenu_exec(const char *cmd, const char *line) {
         return strdup("{\"ok\":true}");
     }
     if (!strcmp(cmd, "mpm_skipintro")) {                                    /* test: the player clicks through the new-campaign intro */
-        if (!popup_open(25)) return strdup("{\"ok\":true,\"open\":false}");
+        if (!popup_open(rig_is_ref_build() ? 25 : 27)) return strdup("{\"ok\":true,\"open\":false}"); /* PopUpType.NarrativeIntro (25 on 25846389, 27 on 27316807) */
         Obj ev = obj_new(0x664B6F8); F(0xDCF898, void (*)(Obj, void *))(ev, NULL);   /* CompleteNarrativeIntroRequested */
         F(0xCCFAD4, void (*)(Obj, Obj, void *))(AT(mf, 0x48, Obj), ev, NULL);
         return strdup("{\"ok\":true,\"open\":true}");
@@ -6034,7 +6036,7 @@ char *mpmenu_exec(const char *cmd, const char *line) {
         Buf b = {0}; bput(&b, "{\"ok\":true,\"open\":%s,\"slots\":[", popup_open(5) ? "true" : "false");
         for (int i = 0; i < n; i++) {
             Obj sb = AT((char *)arr + 0x20, i * 8, Obj); char t[256] = "";
-            if (u_alive(sb)) str_utf8(tmp_get(AT(sb, 0x38, Obj)), t, sizeof t);
+            if (u_alive(sb)) str_utf8(tmp_get(ATF(sb, "Refactor.UI", "SubUI_SaveFileButton", "_titleText", 0x38, Obj)), t, sizeof t);
             bput(&b, "%s", i ? "," : ""); bstr(&b, t);
         }
         bput(&b, "]}"); return b.p;
@@ -6074,13 +6076,13 @@ char *mpmenu_exec(const char *cmd, const char *line) {
         int k = 0;
         for (int i = 0; i < TAG_ROWS; i++) {
             Obj cs = u_gc_get(tcase[i].row); if (!u_alive(cs) || !u_on(cs)) continue;
-            Obj nt = AT(cs, 0x28, Obj), rm = u_gc_get(tcase[i].rm); char t[400] = ""; utf16_to_utf8(tmp_get(nt), t, sizeof t);
+            Obj nt = ATF(cs, "Refactor", "SubUI_SettlerNameCase", "_nameText", 0x28, Obj), rm = u_gc_get(tcase[i].rm); char t[400] = ""; utf16_to_utf8(tmp_get(nt), t, sizeof t);
             float r[4] = { 0 }, nr[4] = { 0 }; int rmon = u_on(rm) && rect_of(rm, r); rect_of(nt, nr);
             char nm[MPM_TAG_NAMES][32]; int n = tag_get(tcase[i].guid, nm);
             bput(&b, "%s{\"i\":%d,\"guid\":", k++ ? "," : "", i); bstr(&b, tcase[i].guid); bput(&b, ",\"name\":"); bstr(&b, t);
             float cr[4] = { 0 }; rect_of(cs, cr);                              /* M10: the whole row */
             bput(&b, ",\"names\":%d,\"remove\":%d,\"rm_rect\":[%.0f,%.0f,%.0f,%.0f],\"name_rect\":[%.0f,%.0f,%.0f,%.0f],\"row_rect\":[%.0f,%.0f,%.0f,%.0f],\"case_open\":%d",
-                 n, rmon, r[0], r[1], r[2], r[3], nr[0], nr[1], nr[2], nr[3], cr[0], cr[1], cr[2], cr[3], AT(cs, 0xA1, bool));
+                 n, rmon, r[0], r[1], r[2], r[3], nr[0], nr[1], nr[2], nr[3], cr[0], cr[1], cr[2], cr[3], ATF(cs, "Refactor", "SubUI_SettlerNameCase", "_isNameCaseOpen", 0xA1, bool));
             {   /* M10 read-back: the link's text as TMP draws it (preferred width vs its box, cut or not, size), the list's viewport, where
                    the name's text ends, the row's parts right of the link on its line ([Change]), the name as cut */
                 tag_geo g; float ob[4][4]; int no = 0, gm = rmon && tag_geom(&tcase[i], &g, ob, &no);
@@ -6112,7 +6114,7 @@ char *mpmenu_exec(const char *cmd, const char *line) {
             Obj row = NULL; for (int i = 0; i < TAG_ROWS; i++) if (!strcmp(tcase[i].guid, sg) && u_alive(u_gc_get(tcase[i].row))) row = u_gc_get(tcase[i].row);
             for (int k = 0; sr && row && k <= 40; k++) {
                 F(0x549A6F0, void (*)(Obj, float, void *))(sr, 1.0f - k / 40.0f, NULL);   /* ScrollRect.verticalNormalizedPosition */
-                float rr[4]; if (rect_of(AT(row, 0x28, Obj), rr) && rr[1] >= vr[1] && rr[3] <= vr[3]) break;
+                float rr[4]; if (rect_of(ATF(row, "Refactor", "SubUI_SettlerNameCase", "_nameText", 0x28, Obj), rr) && rr[1] >= vr[1] && rr[3] <= vr[3]) break;
             }
         }
         if (jnum(line, "close", &v) && v != 0) { Obj p = popups(); if (p && popup_open(5)) F(0xF62A88, void (*)(Obj, int, void *))(p, 5, NULL); }   /* DeactivateView(5) */
@@ -6120,12 +6122,12 @@ char *mpmenu_exec(const char *cmd, const char *line) {
         Buf b = {0}; bput(&b, "{\"ok\":true,\"open\":%s,\"mode\":%d,\"model_mode\":%d,\"other\":%d,\"shown\":%d,\"hidden\":%d,\"applied\":%d,\"toggle\":%d,\"toggle_text\":",
                           popup_open(5) ? "true" : "false", lf_mode, mpm_list_mode(&M), lf_other, lf_shown, lf_hidden, lf_applied, ton); bstr(&b, tt);
         bput(&b, ",\"toggle_rect\":[%.0f,%.0f,%.0f,%.0f],\"box_rect\":[%.0f,%.0f,%.0f,%.0f],\"cases\":[", r[0], r[1], r[2], r[3], br[0], br[1], br[2], br[3]);
-        Obj list = u_alive(slv) ? AT(slv, 0xE0, Obj) : NULL, arr = list ? AT(list, 0x10, Obj) : NULL; int n = list ? AT(list, 0x18, int) : 0;
+        Obj list = u_alive(slv) ? ATF(slv, "Refactor", "SaveLoadView", "_campaignCases", 0xE0, Obj) : NULL, arr = list ? AT(list, 0x10, Obj) : NULL; int n = list ? AT(list, 0x18, int) : 0;
         for (int i = 0; i < n && arr; i++) {
             Obj cs = AT(arr, 0x20 + 8 * i, Obj); if (!u_alive(cs)) continue;
             tag_row *t = tag_row_find(tcase, cs); char nm[MPM_TAG_NAMES][32]; int tg = t ? tag_get(t->guid, nm) >= 0 : -1;
             bput(&b, "%s{\"guid\":", i ? "," : ""); bstr(&b, t ? t->guid : "");
-            bput(&b, ",\"active\":%d,\"tagged\":%d,\"current\":%d,\"open\":%d}", u_go_active_self(u_go(cs)) ? 1 : 0, tg, AT(cs, 0xA0, bool) ? 1 : 0, AT(cs, 0xA1, bool) ? 1 : 0);
+            bput(&b, ",\"active\":%d,\"tagged\":%d,\"current\":%d,\"open\":%d}", u_go_active_self(u_go(cs)) ? 1 : 0, tg, ATF(cs, "Refactor", "SubUI_SettlerNameCase", "_isCurrentCampaign", 0xA0, bool) ? 1 : 0, ATF(cs, "Refactor", "SubUI_SettlerNameCase", "_isNameCaseOpen", 0xA1, bool) ? 1 : 0);
         }
         int sl_on = 0, sl_hid = 0; for (int i = 0; i < TAG_ROWS; i++) { Obj x = u_gc_get(tslot[i].row); if (u_alive(x)) { if (u_go_active_self(u_go(x))) sl_on++; if (tslot[i].hid) sl_hid++; } }
         bput(&b, "],\"slots_on\":%d,\"slots_hidden\":%d}", sl_on, sl_hid); return b.p;
@@ -6493,8 +6495,9 @@ char *mpmenu_exec(const char *cmd, const char *line) {
           if (cn) str_utf8(tmp_get(AT(cn, 0x30, Obj)), nt, sizeof nt);
           bput(&b, ",\"notice_box\":{\"exists\":%d,\"active\":%d,\"text\":", cn != NULL, u_on(cn)); bstr(&b, nt); bput(&b, "}"); }
         { Obj slv = find_view_x(&h_slv, &k_slv, "Refactor", "SaveLoadView", true); char t1[128] = "", t2[64] = "";
-          if (slv && u_alive(AT(slv, 0x48, Obj))) str_utf8(tmp_get(AT(slv, 0x48, Obj)), t1, sizeof t1);
-          Obj lb = slv ? AT(slv, 0xA0, Obj) : NULL, bt = u_alive(lb) ? tmp_below(u_tr(lb), 0) : NULL; if (bt) str_utf8(tmp_get(bt), t2, sizeof t2);
+          Obj st = slv ? ATF(slv, "Refactor", "SaveLoadView", "_saveLoadTitle", 0x48, Obj) : NULL;
+          if (u_alive(st)) str_utf8(tmp_get(st), t1, sizeof t1);
+          Obj lb = slv ? ATF(slv, "Refactor", "SaveLoadView", "_loadButton", 0xA0, Obj) : NULL, bt = u_alive(lb) ? tmp_below(u_tr(lb), 0) : NULL; if (bt) str_utf8(tmp_get(bt), t2, sizeof t2);
           bput(&b, ",\"load_list\":{\"title\":"); bstr(&b, t1); bput(&b, ",\"button\":"); bstr(&b, t2); bput(&b, "}"); }
         { Obj ev3 = esc_view(); Obj lb = ev3 ? AT(ev3, 0x60, Obj) : NULL; char lt[160] = "";
           if (u_alive(lb)) str_utf8(tmp_get(AT(lb, 0x28, Obj)), lt, sizeof lt);

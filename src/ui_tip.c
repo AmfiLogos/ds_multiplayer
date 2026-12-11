@@ -30,7 +30,7 @@
 void *ord_debug_class(const char *ns, const char *name) __attribute__((weak_import));
 
 typedef struct { float x, y; } V2;
-typedef struct { uint8_t b[0xC0]; } TipCtx;                  /* Refactor.UI.TooltipContext (by value: a pointer to a copy) */
+typedef struct { uint8_t b[0xE0]; } TipCtx;                  /* Refactor.UI.TooltipContext (0xB8 on 25846389, 0xD0 on 27316807; passed by pointer) */
 static int shown, placed_by_us; static double routine_since;   /* (defined below) */
 #define MP_KEY   "@mp_tip"
 #define BASE_KEY "Shared_Gold"                               /* any stock ETC key: "Gold" / "The basic currency..." */
@@ -100,13 +100,13 @@ static uintptr_t h_last_tip;                                 /* last Tooltip_ETC
 static void hk_etc_show(Obj self, Obj key, void *mi) {
     if (!str_is(key, MP_KEY)) { o_etc_show(self, key, mi); return; }
     o_etc_show(self, u_str(BASE_KEY), mi);                   /* every stock step: widths, dividers, sections */
-    tmp_set(AT(self, 0x180, Obj), cur_title);
-    tmp_set(AT(self, 0x198, Obj), cur_body);
-    u_go_active(AT(self, 0x190, Obj), false);                /* subtitle line */
-    Obj fl = AT(self, 0x1A0, Obj);
+    tmp_set(ATF(self, "Refactor.UI", "Tooltip_ETC", "_titleText", 0x180, Obj), cur_title);
+    tmp_set(ATF(self, "Refactor.UI", "Tooltip_ETC", "_desText", 0x198, Obj), cur_body);
+    u_go_active(ATF(self, "Refactor.UI", "Tooltip_ETC", "_subtitleLayout", 0x190, Obj), false);                /* subtitle line */
+    Obj fl = ATF(self, "Refactor.UI", "Tooltip_ETC", "_flavorText", 0x1A0, Obj);
     if (u_alive(fl)) { tmp_set(fl, ""); u_go_active(u_go(fl), false); }
     F(0xF379A8, void (*)(Obj, void *))(self, NULL);          /* Tooltip_Base.HideLastDivider (no flavour section below) */
-    AT(self, 0x7C, bool) = false;                            /* _canShowHoldLayout: no ";; Pin" chip (ours hide on leave) */
+    ATF(self, "Refactor.UI", "Tooltip_Base", "_canShowHoldLayout", 0x7C, bool) = false;                        /* _canShowHoldLayout: no ";; Pin" chip (ours hide on leave) */
     F(0xF38A00, void (*)(Obj, void *))(self, NULL);          /* Tooltip_Base.DisableHoldLayout */
     u_gc_free(h_last_tip); h_last_tip = u_gc_new(self);
 }
@@ -174,7 +174,7 @@ static int shown; static double until; static uintptr_t h_rect;
 static int64_t owner_frame = -1, last_call_frame = -1; static unsigned switches;
 static float tip_x, tip_y; static double shown_at; static int placed_by_us; static unsigned self_placed;   /* stuck-alignment fallback */    /* one tooltip per frame: the first caller of a frame keeps it */
 static int test_pos; static float test_x, test_y;                 /* tests: a fixed screen point instead of the mouse */
-static void tip_ctx(TipCtx *c) { memset(c, 0, sizeof *c); c->b[0xA0] = 1; }   /* HideHoldLayout */
+static void tip_ctx(TipCtx *c) { memset(c, 0, sizeof *c); c->b[RVFO("Refactor.UI", "TooltipContext", "<HideHoldLayout>k__BackingField", 0xA0)] = 1; }   /* HideHoldLayout */
 typedef struct { float x, y, z; } V3;
 typedef struct { float x, y, w, h; } R4;
 static Obj type_of(const char *ns, const char *name) {
@@ -264,7 +264,7 @@ static int anchor_of(Obj rect, float *x, float *y) {          /* first guess for
 }
 /* the card's top-left: right of the panel, else left of it, top at the element's top; kept on screen. Pivot top-left. */
 static void place_card(Obj t) {
-    Obj r = AT(t, 0x140, Obj);                                                        /* Tooltip_Base._rect */
+    Obj r = ATF(t, "Refactor.UI", "Tooltip_Base", "_rect", 0x140, Obj);               /* Tooltip_Base._rect */
     if (!tgt_on || !is_class(r, "UnityEngine", "RectTransform")) return;
     R4 rc = F(0x5106978, R4 (*)(Obj, void *))(r, NULL);                            /* rect (local) */
     V3 ls = F(0x510F4F8, V3 (*)(Obj, void *))(r, NULL);                            /* lossyScale */
@@ -284,7 +284,7 @@ static void place_card(Obj t) {
     F(0x5109B04, void (*)(Obj, V3, void *))(r, (V3){ x, y, 0 }, NULL);             /* Transform.position (overlay canvas: px) */
     placed_x = x; placed_y = y;
 }
-static int ours(Obj t) { return u_alive(t) && !memcmp((char *)t + 0x6C, &TIP_ID, sizeof TIP_ID); }   /* Tooltip_Base.TooltipID */
+static int ours(Obj t) { return u_alive(t) && !memcmp((char *)t + RFO("Refactor.UI", "Tooltip_Base", "<TooltipID>k__BackingField", 0x6C), &TIP_ID, sizeof TIP_ID); }   /* Tooltip_Base.TooltipID */
 static void hk_set_align(Obj self, float y_off, void *mi) {
     o_set_align(self, y_off, mi);
     if (shown && tgt_on && ours(self)) place_card(self);
@@ -346,7 +346,7 @@ void game_tip_hide(void) {
    overlay: world = screen pixels). */
 static double routine_since;                                  /* when the current DelayedAlignment run was first seen */
 static void place(Obj t) {
-    Obj r = AT(t, 0x140, Obj);                                                        /* Tooltip_Base._rect */
+    Obj r = ATF(t, "Refactor.UI", "Tooltip_Base", "_rect", 0x140, Obj);               /* Tooltip_Base._rect */
     if (!is_class(r, "UnityEngine", "RectTransform")) return;
     F(0xF38364, void (*)(Obj, void *))(t, NULL);                                    /* Tooltip_Base.StopAlignmentRoutine */
     if (tgt_on) { place_card(t); placed_by_us = 1; self_placed++; return; }
@@ -365,10 +365,10 @@ static void place(Obj t) {
 static void unstick(void) {
     Obj t = u_gc_get(h_last_tip);
     if (!u_alive(t)) return;
-    if (AT(t, 0x170, Obj) == NULL) {                         /* aligned: an anchored card stays outside its panel */
+    if (ATF(t, "Refactor.UI", "Tooltip_Base", "_alignmentRoutine", 0x170, Obj) == NULL) { /* aligned: an anchored card stays outside its panel */
         routine_since = 0;
         if (tgt_on && ours(t)) {
-            Obj r = AT(t, 0x140, Obj);
+            Obj r = ATF(t, "Refactor.UI", "Tooltip_Base", "_rect", 0x140, Obj);
             V3 p = is_class(r, "UnityEngine", "Transform") ? F(0x5109A08, V3 (*)(Obj, void *))(r, NULL) : (V3){ placed_x, placed_y, 0 };   /* Transform.position */
             if (fabsf(p.x - placed_x) > 0.5f || fabsf(p.y - placed_y) > 0.5f) place_card(t);
         }
@@ -410,13 +410,13 @@ char *ui_tip_exec(const char *cmd, const char *line) {
     Buf b = { 0 };
     bput(&b, "{\"ok\":%s,\"rc\":%d,\"view\":%d,\"hooked\":%d,\"tips_on\":%d,\"shown\":%d,\"filled\":%d", rc ? "false" : "true", rc,
          tooltip_view() != NULL, hooked, tips_on(), shown, u_alive(u_gc_get(h_last_tip)));
-    { Obj t = u_gc_get(h_last_tip), go = u_go(t), r = u_alive(t) ? AT(t, 0x140, Obj) : NULL;   /* the drawn state of the last filled tooltip */
+    { Obj t = u_gc_get(h_last_tip), go = u_go(t), r = u_alive(t) ? ATF(t, "Refactor.UI", "Tooltip_Base", "_rect", 0x140, Obj) : NULL;   /* the drawn state of the last filled tooltip */
       V2 pos = is_class(r, "UnityEngine", "RectTransform") ? F(0x5106E38, V2 (*)(Obj, void *))(r, NULL) : (V2){ 0, 0 };
       V3 sc = is_class(r, "UnityEngine", "Transform") ? F(0x510AEFC, V3 (*)(Obj, void *))(r, NULL) : (V3){ 0, 0, 0 };
       bput(&b, ",\"tip_go\":[%d,%d],\"tip_pos\":[%.0f,%.0f],\"tip_scale\":%.2f,\"align_routine\":%d,\"use_screen\":%d,\"switches\":%u,\"self_placed\":%u}",
            u_alive(go) ? F(0x50F3638, bool (*)(Obj, void *))(go, NULL) : -1, u_alive(go) ? F(0x50F3724, bool (*)(Obj, void *))(go, NULL) : -1,
-           pos.x, pos.y, sc.x, u_alive(t) && AT(t, 0x170, Obj) != NULL, u_alive(t) ? AT(t, 0x160, bool) : -1, switches, self_placed); }
-    { Obj t = u_gc_get(h_last_tip), r = u_alive(t) ? AT(t, 0x140, Obj) : NULL; float q[4] = { 0, 0, 0, 0 }; int on = 0;   /* drawn rect, screen px */
+           pos.x, pos.y, sc.x, u_alive(t) && ATF(t, "Refactor.UI", "Tooltip_Base", "_alignmentRoutine", 0x170, Obj) != NULL, u_alive(t) ? ATF(t, "Refactor.UI", "Tooltip_Base", "_useScreenPosition", 0x160, bool) : -1, switches, self_placed); }
+    { Obj t = u_gc_get(h_last_tip), r = u_alive(t) ? ATF(t, "Refactor.UI", "Tooltip_Base", "_rect", 0x140, Obj) : NULL; float q[4] = { 0, 0, 0, 0 }; int on = 0;   /* drawn rect, screen px */
       if (shown && is_class(r, "UnityEngine", "RectTransform")) {
           R4 rc = F(0x5106978, R4 (*)(Obj, void *))(r, NULL);
           V3 a0 = F(0x510E0AC, V3 (*)(Obj, V3, void *))(r, (V3){ rc.x, rc.y, 0 }, NULL), a1 = F(0x510E0AC, V3 (*)(Obj, V3, void *))(r, (V3){ rc.x + rc.w, rc.y + rc.h, 0 }, NULL);

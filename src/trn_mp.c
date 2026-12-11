@@ -28,7 +28,7 @@ void trn_flow_frame(void) {
     if (!s) { was_busy = was_transition = 0; return; }
     int b = trn_flow_busy();
     if (b && trn_flow_window()) b = 2;                            /* held by a Yes/No box: guests waiting for our save wait on */
-    Obj ts = mf ? AT(mf, 0xF8, Obj) : NULL;                       /* MapTransitionState.IsTransitionRunning */
+    Obj ts = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_mapTransitionState", 0xF8, Obj) : NULL; /* MapTransitionState.IsTransitionRunning */
     if (ts && AT(ts, 0x14, bool)) was_transition = 1;
     if (b != was_busy && dsnet_set_busy) dsnet_set_busy(mp_client(s), b);
     if (b != was_busy) rig_log("trn: busy %d -> %d%s", was_busy, b, b == 2 ? " (a window holds the game)" : "");

@@ -65,7 +65,7 @@ static bool (*o_setspeed)(Obj, int, int, void *);
 static bool (*o_addpause)(Obj, int, void *);
 static bool (*o_rempause)(Obj, int, void *);
 
-static Obj speed_setting(void) { Obj s = mf ? AT(mf, 0xD8, Obj) : NULL; return s ? AT(s, 0x10, Obj) : NULL; }
+static Obj speed_setting(void) { Obj s = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignSetting", 0xD8, Obj) : NULL; return s ? AT(s, 0x10, Obj) : NULL; }
 /* Not ready = loading (join, resync, host reload) or title: the load flow's own SetSpeed / pause calls stay local.
    Before 2026-10-12 they became this player's votes and left both peers paused after a resync. */
 static int pass_through(void) { return !S || showing || mp_is_applying(S) || rig_det_in_sim() || !rig_det_mp_ready() || host_reload; }
@@ -211,7 +211,8 @@ static void steamcb_frame(void) {
 #define VA_SAVE        0x814890     /* bool CampaignSaveLoader.Save(string campaignName, bool isAutoSave, string displayName) */
 #define VA_TRYREFRESH  0x812AB8     /* void CampaignSaveLoader.TryRefreshSave() */
 #define VA_KEEPONLY    0x814E88     /* bool CampaignSaveLoader.KeepOnlyRetainedCampaignSave(Guid campaignGuid, string retainedSaveName) */
-static bool (*o_save)(Obj, Obj, bool, Obj, void *);
+static bool (*o_save_ref)(Obj, Obj, bool, Obj, void *);
+static bool (*o_save_v2)(Obj, Obj, bool, Obj, Obj, void *);
 static bool (*o_keeponly)(Obj, uint64_t, uint64_t, Obj, void *);
 static int guest_world;             /* this copy runs a world it received from a host (until back on the title) */
 static int sync_file_pending;       /* delete Saves/mp_sync.json once the load that reads it is done */
@@ -225,7 +226,7 @@ static void sync_file_delete(const char *why) {
     if (n) { sync_files_deleted++; rig_log("mp: %s.json deleted (%s)", MP_SAVE_NAME, why); }
     /* the save list's header cache (persistentDataPath/SaveHeaderCache.json + the loader's in-memory set) still names
        the file: CampaignSaveLoader.TryRefreshSave -> SaveLoadHelper.RefreshSaveCache drops missing files and rewrites it */
-    Obj ld = mf ? AT(mf, 0x180, Obj) : NULL;
+    Obj ld = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignSaveLoader", 0x180, Obj) : NULL;
     if (n && ld) { F(VA_TRYREFRESH, void (*)(Obj, void *))(ld, NULL); cache_refreshes++; }
 }
 /* Owners persist with the world (lead 2026-10-13): each host save of the campaign writes dsnet's owner tables to
@@ -284,11 +285,11 @@ static void owners_restore(void) {
 }
 int fe_world_hub_any(void);                                 /* fe_game.c: a Foreign Expedition hub is open */
 static uint64_t hub_saves_blocked;
-static bool h_save(Obj ld, Obj name, bool is_auto, Obj disp, void *mi) {
+static int h_save_block(bool is_auto) {
     if (!mp_saving && (guest_world || (S && !cfg.host))) {
         saves_blocked++;
         rig_log("mp: guest save blocked (%s): the world's save lives on the host", is_auto ? "auto" : "manual");
-        return false;
+        return 1;
     }
     /* the hub is made new for each session from the map in the mod (fe_hub.c) and never saved, on the host too (owner
        2026-10-25: "Foreign Expedition Hub shouldn't create a local save as well"): autosave, manual save, save on exit.
@@ -296,9 +297,19 @@ static bool h_save(Obj ld, Obj name, bool is_auto, Obj disp, void *mi) {
     if (!mp_saving && fe_world_hub_any()) {
         hub_saves_blocked++;
         rig_log("mp: hub save blocked (%s): the hub is never saved", is_auto ? "auto" : "manual");
-        return false;
+        return 1;
     }
-    bool ok = o_save(ld, name, is_auto, disp, mi);
+    return 0;
+}
+static bool h_save_ref(Obj ld, Obj name, bool is_auto, Obj disp, void *mi) {
+    if (h_save_block(is_auto)) return false;
+    bool ok = o_save_ref(ld, name, is_auto, disp, mi);
+    if (ok && !mp_saving) owners_store();
+    return ok;
+}
+static bool h_save_v2(Obj ld, Obj name, bool is_auto, Obj disp, Obj lease, void *mi) {
+    if (h_save_block(is_auto)) return false;
+    bool ok = o_save_v2(ld, name, is_auto, disp, lease, mi);
     if (ok && !mp_saving) owners_store();
     return ok;
 }
@@ -661,7 +672,7 @@ static int g_full(void *u, uint8_t **data, size_t *len) {
         char d[1300], q[1500]; snprintf(d, sizeof d, "%s/data/fullcheck", rig_dir); mkdir(d, 0755);
         snprintf(q, sizeof q, "%s/%u.json", d, S ? mp_cur_step(S) : 0); rename(p, q);
     } else unlink(p);
-    Obj ld = mf ? AT(mf, 0x180, Obj) : NULL; if (ld) F(VA_TRYREFRESH, void (*)(Obj, void *))(ld, NULL);
+    Obj ld = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignSaveLoader", 0x180, Obj) : NULL; if (ld) F(VA_TRYREFRESH, void (*)(Obj, void *))(ld, NULL);
     Buf o = {0};
     char top[96] = "", sub[160] = ""; uint64_t ht = 0, hs = 0; int in_top = 0, in_sub = 0, local = 0, view_skip = 0;
     #define FLUSH_SUB() do { if (in_sub && !local) bput(&o, "%s/%s %016llx\n", top, sub, (unsigned long long)hs); in_sub = 0; local = 0; } while (0)
@@ -923,11 +934,13 @@ static void mp_atexit(void) {
 /* The stock "Quit to title" (system menu confirm -> InputEventFactory) and ReturnTitleAction both build a
    QuitToTitleSceneRequested; the load path does not. Building one while in a session = leave NOW (the title takes ~1 s
    to come up; the others must not wait for it). Our own host-left quit runs with no session, so it passes. */
-static void (*o_quit_ctor)(Obj, bool, void *);
-static void h_quit_ctor(Obj ev, bool autosave, void *mi) {
-    o_quit_ctor(ev, autosave, mi);
+static void (*o_quit_ctor_ref)(Obj, bool, void *);
+static void (*o_quit_ctor_v2)(Obj, bool, Guid, void *);
+static void h_quit_ctor_after(void) {
     if (S || steam_join || steam_host) { rig_log("mp: quit to title requested: leaving the session now"); mp_steam_leave(); }
 }
+static void h_quit_ctor_ref(Obj ev, bool autosave, void *mi) { o_quit_ctor_ref(ev, autosave, mi); h_quit_ctor_after(); }
+static void h_quit_ctor_v2(Obj ev, bool autosave, Guid expected, void *mi) { o_quit_ctor_v2(ev, autosave, expected, mi); h_quit_ctor_after(); }
 
 static void install_hooks(void) {
     if (hooks_done) return;
@@ -942,10 +955,14 @@ static void install_hooks(void) {
         rig_log("mp: quit hooks failed: a quitting copy leaves only when its process ends");
     if (rig_hook(VA_SAVE_DELETE, (void *)h_delete, (void **)&o_delete, "CampaignSaveLoader.Delete"))
         rig_log("mp: Delete hook failed: an iron-mode autosave can delete a pending mp_sync.json");
-    if (rig_hook(VA_QUIT_TITLE_CTOR, (void *)h_quit_ctor, (void **)&o_quit_ctor, "QuitToTitleSceneRequested..ctor"))
+    void *h_quit_ctor = rig_is_ref_build() ? (void *)h_quit_ctor_ref : (void *)h_quit_ctor_v2;
+    void **o_quit_ctor = rig_is_ref_build() ? (void **)&o_quit_ctor_ref : (void **)&o_quit_ctor_v2;
+    if (rig_hook(VA_QUIT_TITLE_CTOR, h_quit_ctor, o_quit_ctor, "QuitToTitleSceneRequested..ctor"))
         rig_log("mp: quit-to-title hook failed: a guest leaves only when the title shows");
     atexit(mp_atexit);
-    if (rig_hook(VA_SAVE, (void *)h_save, (void **)&o_save, "CampaignSaveLoader.Save") ||
+    void *h_save = rig_is_ref_build() ? (void *)h_save_ref : (void *)h_save_v2;
+    void **o_save = rig_is_ref_build() ? (void **)&o_save_ref : (void **)&o_save_v2;
+    if (rig_hook(VA_SAVE, h_save, o_save, "CampaignSaveLoader.Save") ||
         rig_hook(VA_KEEPONLY, (void *)h_keeponly, (void **)&o_keeponly, "CampaignSaveLoader.KeepOnlyRetainedCampaignSave"))
         rig_log("mp: SAVE HOOKS FAILED: a guest could write the mp world, an iron-mode host could lose its saves");
     if (rig_hook(VA_LOAD_CHECKPOINT, (void *)h_checkpoint, (void **)&o_checkpoint, "CampaignLoadingEventHandler.LogLoadCheckpoint") ||
@@ -1090,7 +1107,8 @@ static void quit_to_title(void) {
     Obj eq = mf ? AT(mf, 0x48, Obj) : NULL;
     if (eq) {
         Obj ev = obj_new(TI_QUIT_TITLE_REQ);
-        F(VA_QUIT_TITLE_CTOR, void (*)(Obj, bool, void *))(ev, false, NULL);
+        if (rig_is_ref_build()) F(VA_QUIT_TITLE_CTOR, void (*)(Obj, bool, void *))(ev, false, NULL);
+        else F(VA_QUIT_TITLE_CTOR, void (*)(Obj, bool, Guid, void *))(ev, false, (Guid){ 0, 0 }, NULL);
         F(0xCCFAD4, void (*)(Obj, Obj, void *))(eq, ev, NULL);                 /* EventQueue.AddEvent */
         rig_log("mp: quit to title (QuitToTitleSceneRequested, no autosave)");
         return;
@@ -1316,8 +1334,11 @@ __attribute__((visibility("default"))) int mp_game_invite_pending(char *host, si
 __attribute__((visibility("default"))) int mp_game_invite_answer(int choice) {
     if (!invite_open) return -1;
     if (choice == 2) {                 /* a failed save keeps the question open (-2): mpmenu asks "Join anyway?" -> 1 or 0 */
-        Obj eh = mf ? AT(mf, 0x50, Obj) : NULL; Obj ce = eh ? AT(eh, 0x20, Obj) : NULL; Obj sh = ce ? AT(ce, 0xA8, Obj) : NULL;
-        int ok = sh ? F(0xFCB300, bool (*)(Obj, void *))(sh, NULL) : 0;   /* CampaignSaveHelper.SaveAutoSaveFile */
+        Obj eh = mf ? AT(mf, 0x50, Obj) : NULL; Obj ce = eh ? AT(eh, 0x20, Obj) : NULL;
+        Obj sh = ce ? ATF(ce, "Refactor.Main.Event", "CampaignEventHandler", "_campaignSaveHelper", 0xA8, Obj) : NULL;
+        int ok = !sh ? 0 : rig_is_ref_build()
+            ? F(0xFCB300, bool (*)(Obj, void *))(sh, NULL)
+            : F(0xFCB300, bool (*)(Obj, Obj, void *))(sh, NULL, NULL);   /* CampaignSaveHelper.SaveAutoSaveFile */
         rig_log("mp: save before joining %s: %s", invite_host, ok ? "autosave written" : "autosave FAILED (question stays open)");
         if (!ok) return -2;
     }
@@ -1747,13 +1768,18 @@ int mp_game_frame(void) {
         if (test_race[0]) {                                  /* reproduce the 2026-10-13 hang: something deletes mp_sync now */
             char p2[1400]; snprintf(p2, sizeof p2, "%s/data/Saves/%s.json", rig_dir, MP_SAVE_NAME);
             if (!strcmp(test_race, "autosave")) {           /* the game's own autosave + cleanup (CampaignSaveHelper.SaveAutoSaveFile) */
-                Obj eh = mf ? AT(mf, 0x50, Obj) : NULL; Obj ce = eh ? AT(eh, 0x20, Obj) : NULL; Obj sh = ce ? AT(ce, 0xA8, Obj) : NULL;
-                Obj ld = mf ? AT(mf, 0x180, Obj) : NULL; Obj a = ld ? AT(ld, 0x18, Obj) : NULL, cs = a ? AT(a, 0x20, Obj) : NULL;
+                Obj eh = mf ? AT(mf, 0x50, Obj) : NULL; Obj ce = eh ? AT(eh, 0x20, Obj) : NULL;
+                Obj sh = ce ? ATF(ce, "Refactor.Main.Event", "CampaignEventHandler", "_campaignSaveHelper", 0xA8, Obj) : NULL;
+                Obj ld = mf ? ATF(mf, "Refactor.Main", "MainFlow", "_campaignSaveLoader", 0x180, Obj) : NULL;
+                Obj a = ld ? ATF(ld, "Refactor", "CampaignSaveLoader", "_campaignSettingContainer", 0x18, Obj) : NULL, cs = a ? AT(a, 0x20, Obj) : NULL;
                 bool iron = cs ? AT(cs, 0x24, bool) : false;
                 if (cs) AT(cs, 0x24, bool) = true;           /* as during the real map-change autosave (iron flag on) */
-                if (sh) F(0xFCB300, bool (*)(Obj, void *))(sh, NULL);
+                if (sh) {
+                    if (rig_is_ref_build()) F(0xFCB300, bool (*)(Obj, void *))(sh, NULL);
+                    else F(0xFCB300, bool (*)(Obj, Obj, void *))(sh, NULL, NULL);
+                }
                 if (cs) AT(cs, 0x24, bool) = iron;
-            } else if (!strcmp(test_race, "game")) F(VA_SAVE_DELETE, void (*)(Obj, Obj, void *))(AT(mf, 0x180, Obj), F(0x6F9738, Obj (*)(const char *))(MP_SAVE_NAME), NULL);
+            } else if (!strcmp(test_race, "game")) F(VA_SAVE_DELETE, void (*)(Obj, Obj, void *))(ATF(mf, "Refactor.Main", "MainFlow", "_campaignSaveLoader", 0x180, Obj), F(0x6F9738, Obj (*)(const char *))(MP_SAVE_NAME), NULL);
             else unlink(p2);                                 /* "raw": the file is just gone */
             struct stat sb;
             rig_log("mp: test race '%s' after the reload was queued: mp_sync.json %s", test_race, stat(p2, &sb) == 0 ? "still there" : "GONE");

@@ -80,13 +80,30 @@ int main(void) {
     fclose(f);
     assert(rig_rv_load("26999998", dir) != 0);
 
-    /* 5. Back to reference build clears rig_rv_on and game_build */
+    /* 5. Real Update 4 Beta table (27316807) loads cleanly with all named params & resolved RVAs */
+    assert(rig_rv_load("27316807", "../..") == 0);
+    assert(rig_rv_on == 1);
+    assert(rig_is_ref_build() == 0);
+    assert(strcmp(rig_game_build(), "27316807") == 0);
+    assert(strcmp(rig_rv_ranges_name(), "det_ranges_27316807.tsv") == 0);
+    u = rig_rv_str_param("ga_uuid");
+    assert(u && strcmp(u, "C717376C-518E-3DBA-9405-3560978CC671") == 0);
+    assert(rig_rv_param("image_end", &v) && v == 0x7048000ULL);
+    assert(rig_rv_param("steam_gate", &v) && v == 0xE1F4E8ULL);
+    assert(rig_rv_has(0x814890) && rv(0x814890) == 0x856450);   /* CampaignSaveLoader.Save */
+    assert(rig_rv_has(0xC0678C) && rv(0xC0678C) == 0xCE0138);   /* InteractionRunner.Run */
+    assert(rig_rv_has(0xDCA568) && rv(0xDCA568) == 0xEEC0C4);   /* TaskFinishEventHandler.ProduceCraft */
+    assert(rig_rv_has(0xF70150) && rv(0xF70150) == 0x10CEE50);  /* SubUI_SaveFileButton.SetData */
+    assert(rig_rv_missing_count() == 0);
+
+    /* 6. Back to reference build clears rig_rv_on and game_build */
     assert(rig_rv_load(RIG_BUILD, NULL) == 0);
     assert(rig_rv_on == 0);
+    assert(rig_is_ref_build() == 1);
     assert(strcmp(rig_game_build(), RIG_BUILD) == 0);
     assert(strcmp(rig_rv_ranges_name(), "det_ranges.tsv") == 0);
     assert(rig_rv_param("image_end", &v) == 0);
 
-    puts("PASS rig_rv_test: reference, multi-build table, named params, rig_rv_has, duplicate reject, reset");
+    puts("PASS rig_rv_test: reference, multi-build table, named params, rig_rv_has, duplicate reject, 27316807 table, reset");
     return 0;
 }

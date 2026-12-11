@@ -34,7 +34,7 @@ static const char *pop_mode_name(int m) {              /* English: logs; the pla
 }
 static int handler(mp_session *s, int player, const uint8_t guid[16], const uint8_t *args, uint16_t len) {
     (void)guid;
-    Obj c0 = cdc(), clan = c0 ? AT(c0, 0x50, Obj) : NULL;
+    Obj c0 = cdc(), clan = c0 ? ATF(c0, "Refactor.Main", "CampaignDataContainer", "ClanDataContainer", 0x50, Obj) : NULL;
     if (!is_recruit(args, len) || !clan) return ord_apply(player, args, len);
     dsnet_client *c = mp_client(s);
     { /* a mod's order filter (mp_api; Foreign Expedition hub with Recruiting Off): silent safety net */
@@ -42,7 +42,9 @@ static int handler(mp_session *s, int player, const uint8_t guid[16], const uint
         rig_log("ord: recruit by player %d refused: Foreign Expedition hub (silent safety net; the UI does not offer it)", player);
         return 0;
       } }
-    int base = AT(clan, 0x3C, int32_t), count = AT(clan, 0x38, int32_t), own = dsnet_owned_count(c, player), cap = 0, pool = 1;
+    int omax = RFO("Refactor", "ClanDataContainer", "<MaxPopulation>k__BackingField", 0x3C);
+    int ocur = RFO("Refactor", "ClanDataContainer", "<CurrentPopulation>k__BackingField", 0x38);
+    int base = AT(clan, omax, int32_t), count = AT(clan, ocur, int32_t), own = dsnet_owned_count(c, player), cap = 0, pool = 1;
     dsnet_rules r; dsnet_rules_get(c, &r);
     int why = dsnet_recruit_check(c, player, base, count, own, &cap, &pool);   /* both rules: population, then units per player */
     if (why != DSNET_RECRUIT_OK) {
@@ -61,9 +63,9 @@ static int handler(mp_session *s, int player, const uint8_t guid[16], const uint
     int need = count + 1 > base ? count + 1 : base;    /* the stock check: CurrentPopulation < MaxPopulation */
     /* every own-cap / pool rule: free units (nobody's) also fill the clan, so Split can pass the game's cap too */
     int raised = need != base && r.population != DSNET_POP_SHARED;
-    if (raised) AT(clan, 0x3C, int32_t) = need;
+    if (raised) AT(clan, omax, int32_t) = need;
     int rc = ord_apply(player, args, len);
-    if (raised) AT(clan, 0x3C, int32_t) = base;
+    if (raised) AT(clan, omax, int32_t) = base;
     rig_log("ord: recruit by player %d allowed (%s %d/%d, rule %s%s)", player, pool ? "clan" : "own", pool ? count : own, cap, pop_mode_name(r.population), raised ? ", cap raised for the replay" : "");
     return rc;
 }

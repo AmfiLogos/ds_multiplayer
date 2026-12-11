@@ -437,7 +437,7 @@ static int unit_tile(int map, Guid g, V2I *t) {        /* VectorExtensions.ToLog
 static int always_shown(Obj u) {                        /* UnitEntity.get_Faction == 1 || get_SubFaction == 2 (fields read) */
     int pt = pvp_team();
     if (pt) { Guid g = ent_guid(u); int ut = pvp_unit_team((const uint8_t *)&g); if (ut && ut != pt) return 0; }   /* E5: an enemy PvP unit */
-    Obj a = AT(u, 0x40, Obj), b = a ? AT(a, 0x10, Obj) : NULL, s = AT(u, 0x50, Obj);
+    Obj a = AT(u, 0x40, Obj), b = a ? AT(a, 0x10, Obj) : NULL, s = ATF(u, "Refactor", "UnitEntity", "<Data>k__BackingField", 0x50, Obj);
     int fac = b ? AT(b, 0x18, int32_t) : -1, sub = s ? AT(s, 0x34, int32_t) : -1;
     return fac == 1 || sub == 2 || fac < 0;            /* unreadable: leave vanilla */
 }
