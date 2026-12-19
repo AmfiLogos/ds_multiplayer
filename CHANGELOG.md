@@ -4,6 +4,13 @@ What changed in each version, newest first. Downloads: the GitHub releases of th
 
 ## Multiplayer (multiplayer)
 
+### 0.1.34 (2026-12-19)
+
+- Mac: added full support for Update 4 main branch build 27498443 (0.4.41) in the same library alongside 0.4.38 (build 27316807)
+  and 0.4.29 (build 25846389), keeping players on different game builds cleanly separated.
+- Mac: updated map-ping audio to look up `SFXEnum.UI_Alert_Tutorial` dynamically by name across game builds, and updated
+  downed-unit detection in PvP and test queries for the inverted `CheckGameOver` predicate in 0.4.41.
+
 ### 0.1.33 (2026-12-11)
 
 - Mac: added full support for the Update 4 Beta game build (0.4.38, build 27316807) in the same build that keeps supporting

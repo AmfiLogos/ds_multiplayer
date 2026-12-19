@@ -90,20 +90,40 @@ int main(void) {
     assert(u && strcmp(u, "C717376C-518E-3DBA-9405-3560978CC671") == 0);
     assert(rig_rv_param("image_end", &v) && v == 0x7048000ULL);
     assert(rig_rv_param("steam_gate", &v) && v == 0xE1F4E8ULL);
+    assert(rig_rv_param("gameover_pred_inverted", &v) == 0);
     assert(rig_rv_has(0x814890) && rv(0x814890) == 0x856450);   /* CampaignSaveLoader.Save */
     assert(rig_rv_has(0xC0678C) && rv(0xC0678C) == 0xCE0138);   /* InteractionRunner.Run */
     assert(rig_rv_has(0xDCA568) && rv(0xDCA568) == 0xEEC0C4);   /* TaskFinishEventHandler.ProduceCraft */
     assert(rig_rv_has(0xF70150) && rv(0xF70150) == 0x10CEE50);  /* SubUI_SaveFileButton.SetData */
     assert(rig_rv_missing_count() == 0);
 
-    /* 6. Back to reference build clears rig_rv_on and game_build */
+    /* 6. Real Update 4 Beta 0.4.41 table (27498443) loads cleanly with all named params & resolved RVAs */
+    assert(rig_rv_load("27498443", "../..") == 0);
+    assert(rig_rv_on == 1);
+    assert(rig_is_ref_build() == 0);
+    assert(strcmp(rig_game_build(), "27498443") == 0);
+    assert(strcmp(rig_rv_ranges_name(), "det_ranges_27498443.tsv") == 0);
+    u = rig_rv_str_param("ga_uuid");
+    assert(u && strcmp(u, "73FC0E1E-1523-302E-B031-8DB5DF7695A4") == 0);
+    assert(rig_rv_param("image_end", &v) && v == 0x7030000ULL);
+    assert(rig_rv_param("steam_gate", &v) && v == 0xE215A0ULL);
+    assert(rig_rv_param("gameover_pred_inverted", &v) && v == 1ULL);
+    assert(rig_rv_has(0x814890) && rv(0x814890) == 0x854380);   /* CampaignSaveLoader.Save */
+    assert(rig_rv_has(0xC0678C) && rv(0xC0678C) == 0xCE5B1C);   /* InteractionRunner.Run */
+    assert(rig_rv_has(0xD8DA20) && rv(0xD8DA20) == 0xEAF474);   /* EntityEventHandler.<>c.<CheckGameOver>b__73_0 */
+    assert(rig_rv_has(0xDCA568) && rv(0xDCA568) == 0xEEE864);   /* TaskFinishEventHandler.ProduceCraft */
+    assert(rig_rv_has(0xF70150) && rv(0xF70150) == 0x10D209C);  /* SubUI_SaveFileButton.SetData */
+    assert(rig_rv_missing_count() == 0);
+
+    /* 7. Back to reference build clears rig_rv_on and game_build */
     assert(rig_rv_load(RIG_BUILD, NULL) == 0);
     assert(rig_rv_on == 0);
     assert(rig_is_ref_build() == 1);
     assert(strcmp(rig_game_build(), RIG_BUILD) == 0);
     assert(strcmp(rig_rv_ranges_name(), "det_ranges.tsv") == 0);
     assert(rig_rv_param("image_end", &v) == 0);
+    assert(rig_rv_param("gameover_pred_inverted", &v) == 0);
 
-    puts("PASS rig_rv_test: reference, multi-build table, named params, rig_rv_has, duplicate reject, 27316807 table, reset");
+    puts("PASS rig_rv_test: reference, multi-build table, named params, rig_rv_has, duplicate reject, 27316807 & 27498443 tables, reset");
     return 0;
 }

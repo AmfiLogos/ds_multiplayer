@@ -103,9 +103,12 @@ void *rig_find_class(const char *ns, const char *cls);
 int rig_field_off(const char *ns, const char *cls, const char *field, int ref_off);
 int rig_field_off_opt(const char *ns, const char *cls, const char *field);
 int rig_val_field_off(const char *ns, const char *cls, const char *field, int ref_off);
+int rig_enum_val(const char *ns, const char *cls, const char *name, int ref_val, int *out);
+bool rig_unit_conscious(Obj u);
 #define RFO(ns, cls, fld, ref) ({ static int _o = -1; if (__builtin_expect(_o < 0, 0)) { int _r = rig_rv_on ? rig_field_off((ns), (cls), (fld), (ref)) : (ref); if (_r >= 0) _o = _r; } _o >= 0 ? _o : (ref); })
 #define RFO_OPT(ns, cls, fld) ({ static int _o = -2; if (__builtin_expect(_o == -2, 0)) _o = rig_field_off_opt((ns), (cls), (fld)); _o; })
 #define RVFO(ns, cls, fld, ref) ({ static int _o = -1; if (__builtin_expect(_o < 0, 0)) { int _r = rig_rv_on ? rig_val_field_off((ns), (cls), (fld), (ref)) : (ref); if (_r >= 0) _o = _r; } _o >= 0 ? _o : (ref); })
+#define RENV(ns, cls, name, ref) ({ static int _v, _ok; if (__builtin_expect(!_ok, 0)) _ok = rig_enum_val((ns), (cls), (name), (ref), &_v); _ok ? _v : (ref); })
 #define ATF(o, ns, cls, fld, ref, T) AT((o), RFO((ns), (cls), (fld), (ref)), T)
 #define F(va, T) ((T)(void *)(ds_base + rv(va)))
 extern Obj mf;                         /* MainFlow instance (from the hook) */

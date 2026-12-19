@@ -4389,7 +4389,7 @@ static void marks_api(void) {
 }
 int pvp_peer_hidden(int slot) __attribute__((weak_import));   /* pvp_game.c (E5): an opponent in a PvP match */
 static int peer_hidden(int pl) { return pvp_peer_hidden && pvp_peer_hidden(pl); }
-#define SFX_PING (rig_is_ref_build() ? 233 : 236)            /* SFXEnum UI_Alert_Tutorial: 233 on 25846389, 236 on 27316807 */
+#define SFX_PING RENV("Refactor.Sound", "SFXEnum", "UI_Alert_Tutorial", 233)   /* dynamic lookup: 233 (25846389), 236 (27316807), 247 (27498443) */
 static ui_pings pings; static ui_spam ping_spam; static int ping_next_id; static uint32_t ping_mute;   /* mute: bit per slot */
 static double ping_sound_t[UI_MAX_PLAYERS], ping_cycle_t; static int ping_cycle_k;
 static uintptr_t h_mlayer, h_pring[UI_PING_MAX], h_prip[UI_PING_MAX], h_ppin[UI_PING_MAX], h_pname[UI_PING_MAX], h_parrow[UI_PING_MAX], h_ppinbg[UI_PING_MAX], h_parrowt[UI_PING_MAX];

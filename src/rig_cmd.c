@@ -104,6 +104,38 @@ int rig_val_field_off(const char *ns, const char *cls, const char *field, int re
     return o - 0x10;
 }
 
+int rig_enum_val(const char *ns, const char *cls, const char *name, int ref_val, int *out) {
+    if (!rig_rv_on || !name || !*name) { if (out) *out = ref_val; return 1; }
+    void *dom = F(0x6F91F4, void *(*)(void))();                         /* il2cpp_domain_get */
+    if (!dom) return 0;                                                 /* il2cpp not ready yet: retry */
+    void *k = rig_find_class(ns, cls);
+    void *f = k ? F(0x6F8C14, void *(*)(void *, const char *))(k, name) : NULL; /* il2cpp_class_get_field_from_name */
+    if (!f) {
+        rig_log("enum_val: %s.%s.%s not found on build %s (fallback %d)",
+                ns ? ns : "", cls ? cls : "", name, rig_game_build(), ref_val);
+        if (out) *out = ref_val;
+        return 1;
+    }
+    int32_t v = ref_val;
+    F(0x6F94B8, void (*)(void *, void *))(f, &v);                       /* il2cpp_field_static_get_value */
+    if (out) *out = (int)v;
+    return 1;
+}
+
+/* Stock party-wipe predicate EntityEventHandler.<>c.<CheckGameOver>b__69_0 / b__73_0 (ref 0xD8DA20).
+   Builds 25846389 & 27316807 return !HasCategory(Unconscious) (true = conscious, Enumerable.Any).
+   Build 27498443 (DS_B.0.4.41) switched to Enumerable.All with Has("AFFECTER_Deadly") (true = downed),
+   flagged by gameover_pred_inverted=1 in rva/<build>_mac.tsv. */
+bool rig_unit_conscious(Obj u) {
+    bool raw = F(0xD8DA20, bool (*)(Obj, Obj, void *))(NULL, u, NULL);
+    static int inv = -1;
+    if (__builtin_expect(inv < 0, 0)) {
+        uint64_t v = 0;
+        inv = (rig_rv_on && rig_rv_param("gameover_pred_inverted", &v) && v != 0) ? 1 : 0;
+    }
+    return inv ? !raw : raw;
+}
+
 static void utf16_to_utf8(Obj s, char *out, size_t n) {
     size_t o = 0;
     if (s) {
@@ -325,9 +357,9 @@ static char *c_list_units(const char *line) {
         bput(&b, ",\"faction\":%d,\"dead\":%s", unit_faction(u), unit_dead(u) ? "true" : "false");
         if (hp) bput(&b, ",\"x\":%.3f,\"y\":%.3f,\"cell\":[%d,%d]", x, y, (int)floorf(x), (int)floorf(y));
         int tk = unit_task(u);                     /* TaskType Deadly 1000 = downed (on the floor, dying), Exhausted 1001 */
-        /* player units: also down when the stock party-wipe test <CheckGameOver>b__69_0 0xD8DA20 says not conscious
-           (Unconscious affecter); an order can put a down unit back on another task */
-        bool down = tk == 1000 || (unit_faction(u) == 1 && !unit_dead(u) && !F(0xD8DA20, bool (*)(Obj, Obj, void *))(NULL, u, NULL));
+        /* player units: also down when the stock party-wipe test says not conscious
+           (Unconscious / AFFECTER_Deadly); an order can put a down unit back on another task */
+        bool down = tk == 1000 || (unit_faction(u) == 1 && !unit_dead(u) && !rig_unit_conscious(u));
         bput(&b, ",\"hp\":%.2f,\"max_hp\":%.2f,\"task\":%d,\"downed\":%s}", unit_stat(u, 9), unit_stat(u, 22), tk, down ? "true" : "false");
     }
     bput(&b, "]}");

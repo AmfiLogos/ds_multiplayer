@@ -293,9 +293,9 @@ int pvp_portal_blocked(void) {
    Stock StatusApplier.CalculateSideEffect: a unit at 0 HP without AFFECTER_Deadly is downed (that affecter + DeadlyApplyData);
    one at 0 HP that has it (already down) gets DeadApplyData with key AFFECTER_Deadly. So a down unit stays down here.
    A death of a unit still up (other paths) becomes MainEventApplier.Apply(DeadlyApplyData) 0xAB838C instead.
-   "Down" = the stock party-wipe test <CheckGameOver>b__69_0 0xD8DA20 says not conscious (Unconscious affecter): ctfdrop5
+   "Down" = the stock party-wipe test says not conscious (rig_unit_conscious handles polarity across builds): ctfdrop5
    showed the task is not a safe sign (an order puts a down unit back on task 15). */
-static bool unit_conscious(Obj u) { return F(0xD8DA20, bool (*)(Obj, Obj, void *))(NULL, u, NULL); }
+static bool unit_conscious(Obj u) { return rig_unit_conscious(u); }
 #define VA_DEAD_APPLY 0xAB7628
 #define VA_DEADLY_APPLY 0xAB838C
 #define TI_DEADLY_DATA  0x664C368
