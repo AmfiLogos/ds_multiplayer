@@ -144,11 +144,12 @@ static void custom_modes_start(void) {
 }
 
 /* ---- hooks */
+static int rig_minimal;               /* cached once at init (DSRIG_MINIMAL) */
 static void (*o_update)(void *, void *);
 static void my_update(void *self, void *mi) {
     { extern int rig_hooks_late; rig_hooks_late = 1; }   /* hooks installed from now on use the late stub page */
     rig_frame(self);
-    if (!getenv("DSRIG_MINIMAL")) rig_det_frame(self);                /* locked: runs this frame's sim ticks; the hooks then skip them in Update */
+    if (!rig_minimal) rig_det_frame(self);                /* locked: runs this frame's sim ticks; the hooks then skip them in Update */
     o_update(self, mi);
 }
 
@@ -224,7 +225,7 @@ static void on_image(const struct mach_header *mh, intptr_t slide) {
     bad |= rig_hook(0xD1B648, (void*)my_update, (void**)&o_update, "MainFlow.Update");
     bad |= rig_hook(0x507B74C, (void*)my_pdp, (void**)&o_pdp, "Application.get_persistentDataPath");
     if (bad) { rig_log("hook install failed: the rig will not answer game commands"); }
-    if (getenv("DSRIG_MINIMAL")) {      /* perf baseline: only the save-path redirect + command pump, game otherwise stock */
+    if (rig_minimal) {      /* perf baseline: only the save-path redirect + command pump, game otherwise stock */
         rig_log("DSRIG_MINIMAL: det / trn / mp / ord / ui hooks NOT installed");
         char sp2[1100]; snprintf(sp2, sizeof sp2, "%s/ctl.sock", rig_dir); rig_sock_start(sp2); return;
     }
@@ -246,6 +247,7 @@ __attribute__((constructor)) static void rig_init(void) {
 #endif
     const char *d = getenv("DSRIG_DIR");
     if (!d || !*d) return;
+    rig_minimal = getenv("DSRIG_MINIMAL") != NULL;
     snprintf(rig_dir, sizeof rig_dir, "%s", d);
     char lp[1100]; snprintf(lp, sizeof lp, "%s/rig.log", rig_dir);
     struct stat lst;                            /* appended across starts: past 32 MB the old one becomes rig.log.1 */

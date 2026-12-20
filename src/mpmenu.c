@@ -414,11 +414,10 @@ static Obj comp_of(Obj any, const char *ns, const char *cls) {             /* Ge
 static const char *spr_name[S_N] = { "topLineButton_Frame1", "ITEM_CogWheel", "ListToggle_On", "ListToggle_Off", "ArrrowIcon_Previous",
     "ArrrowIcon_Next", "ToggleButton_Normal", "ToggleButton_Selected", "RecruitButton", "BottomButton", "Box", "Devider_Detail2",
     "Icon_Devider", "Slot1", "Slot2", "Button_Normal", "CheckBox_Normal", "CheckBox_Checked" };
-static uintptr_t h_spr[S_N], h_cinzel, h_cog_built;      /* h_cog_built: the runtime cog (cog_built), not the stock one */
+static uintptr_t h_spr[S_N], h_cinzel;
 int64_t frames;
 static Obj popup_prefab(int type);
 static void cog_from_bundles(void);
-static int cog_built(void);
 void assets_scan_now(void);
 static int64_t scan_last = -100000;
 int scan_done; static int scans;
@@ -490,34 +489,6 @@ static Obj spr(int k) {
     if (o && !u_alive(o)) { u_gc_free(h_spr[k]); h_spr[k] = 0; scan_done = 0; o = NULL; }   /* unloaded with a scene: find it again */
     return o;
 }
-/* ITEM_CogWheel built at run time from its own 16x16 PNG (copied from the game's icon bundle, research/ux_shots/design/
- * sprites/ITEM_CogWheel.png), for screens where the stock sprite is not loaded yet (title screen). new Texture2D(16, 16,
- * RGBA32, no mips) + ImageConversion.LoadImage, filterMode Point, Sprite.Create (pivot centre, 100 px per unit). */
-static const unsigned char cog_png[] = { 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x10, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0xf3, 0xff, 0x61, 0x00, 0x00, 0x00, 0xd1, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0xa5, 0x93, 0x31, 0x0e, 0x83, 0x30, 0x0c, 0x45, 0x5f, 0xaa, 0x1e, 0xa4, 0xaa, 0xd4, 0x85, 0x95, 0x81, 0x2b, 0x20, 0x6e, 0xc0, 0x3d, 0xb2, 0x23, 0xf6, 0xdc, 0x83, 0x1b, 0x20, 0xae, 0xd0, 0xa1, 0x6b, 0xaf, 0x93, 0x0e, 0xc5, 0xa9, 0x71, 0xd2, 0x52, 0x09, 0x4b, 0x11, 0x20, 0xfb, 0xdb, 0xff, 0x7f, 0x13, 0x77, 0xbd, 0xdc, 0x38, 0x12, 0xa7, 0x43, 0x68, 0xe0, 0xbc, 0x93, 0x8f, 0xea, 0xdd, 0xfd, 0xc3, 0x20, 0xaa, 0x03, 0x40, 0x18, 0xfc, 0xcf, 0x7c, 0x26, 0x21, 0x0c, 0x5e, 0x40, 0xb1, 0x6f, 0x3b, 0x00, 0xd6, 0x67, 0x54, 0xb9, 0x0f, 0x2d, 0x63, 0x62, 0xec, 0xdb, 0x8e, 0xba, 0xa9, 0xca, 0x82, 0x80, 0xc7, 0xfd, 0xc9, 0xb4, 0xcc, 0x49, 0x92, 0x65, 0xe0, 0xd6, 0x64, 0x2a, 0x96, 0x23, 0xa1, 0xc1, 0xb0, 0x35, 0x31, 0x2a, 0xba, 0x7a, 0x52, 0x0a, 0xc5, 0x4c, 0x3c, 0x70, 0x9b, 0x2d, 0x58, 0x7d, 0x52, 0x44, 0xc1, 0x54, 0x3f, 0x06, 0x32, 0x09, 0x7e, 0x0c, 0x1b, 0xba, 0x66, 0x5a, 0x62, 0x26, 0x60, 0x2b, 0xc1, 0x01, 0x4c, 0xcb, 0x1c, 0xeb, 0xa6, 0xca, 0x8c, 0x94, 0x6f, 0xeb, 0x41, 0x71, 0x0b, 0x1a, 0x60, 0xa7, 0xdb, 0x26, 0x5f, 0xff, 0x44, 0xa1, 0xd9, 0xb7, 0x5d, 0x32, 0x53, 0x9a, 0xeb, 0xc8, 0x1a, 0x28, 0xe7, 0x37, 0xe6, 0xf1, 0x5e, 0x71, 0xb4, 0xf5, 0x56, 0x82, 0x8d, 0xdd, 0xbb, 0xb0, 0x77, 0x99, 0x8a, 0x20, 0x1d, 0x2f, 0x27, 0x01, 0x57, 0x55, 0x1a, 0x6c, 0x3c, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82 };
-static int cog_built(void) {
-    static void *mload, *mfilter, *mcreate; static int tried;
-    if (!mload && !tried) {
-        tried = 1;
-        mload = mth("UnityEngine", "ImageConversion", "LoadImage", 2);
-        mfilter = mth("UnityEngine", "Texture", "set_filterMode", 1);
-        mcreate = mth("UnityEngine", "Sprite", "Create", 4);
-    }
-    if (!mload || !mcreate) return 0;
-    void *kb = class_by_name("System", "Byte");
-    Obj bytes = kb ? F(0x6F8BA8, Obj (*)(void *, size_t))(kb, sizeof cog_png) : NULL;   /* il2cpp_array_new */
-    if (!bytes) return 0;
-    memcpy((char *)bytes + 0x20, cog_png, sizeof cog_png);
-    Obj tex = obj_new(0x6655970);                                           /* Texture2D */
-    F(0x50C4E5C, void (*)(Obj, int, int, int, bool, void *))(tex, 16, 16, 4, false, NULL);   /* (w, h, RGBA32, mipChain) */
-    bool ok = MCALL(mload, bool, Obj, Obj, const void *)(tex, bytes, mload);
-    if (mfilter) MCALL(mfilter, void, Obj, int, const void *)(tex, 0, mfilter);         /* Point: crisp pixel art */
-    { static void *mapply; if (!mapply) mapply = mth("UnityEngine", "Texture2D", "Apply", 0);   /* upload to the GPU (LoadImage alone left it blank on screen) */
-      if (mapply) MCALL(mapply, void, Obj, const void *)(tex, mapply); }
-    Obj sp = ok ? MCALL(mcreate, Obj, Obj, RectF2, V2, float, const void *)(tex, (RectF2){ 0, 0, 16, 16 }, (V2){ 0.5f, 0.5f }, 100.0f, mcreate) : NULL;
-    if (u_alive(sp)) { h_spr[S_COG] = u_gc_new(sp); u_gc_free(h_cog_built); h_cog_built = u_gc_new(sp); }
-    rig_log("mpmenu: ITEM_CogWheel built from its PNG (%zu bytes): load %d, sprite %s", sizeof cog_png, ok, u_alive(sp) ? "ok" : "FAILED");
-    return u_alive(sp);
-}
 /* ITEM_CogWheel when no loaded object uses it yet (title screen): ask every loaded AssetBundle for it by name */
 static void cog_from_bundles(void) {
     static void *mall, *mload;
@@ -533,11 +504,6 @@ static void cog_from_bundles(void) {
         if (u_alive(sp)) h_spr[S_COG] = u_gc_new(sp);
     }
     rig_log("mpmenu: ITEM_CogWheel from %d loaded asset bundles: %s", n, h_spr[S_COG] ? "found" : "not found");
-}
-/* a sprite that is not loaded yet: a plain stock-colour rect instead of Unity's white (the cog: nothing) */
-static void img_default_material(Obj im) {               /* a runtime texture: the default UI material, not the template's */
-    static void *mm; if (!mm) mm = mth("UnityEngine.UI", "Graphic", "set_material", 1);
-    if (mm && mm_is(im, K_GR)) MCALL(mm, void, Obj, Obj, const void *)(im, NULL, mm);
 }
 /* The cog drawn from plain rects, pixel by pixel (73 runs, 3 colours, from ITEM_CogWheel.png), for screens where the
  * stock sprite is not loaded (title). A runtime Texture2D + Sprite.Create loaded fine (pixels read back) but drew nothing
@@ -588,10 +554,8 @@ static void row_height(Obj comp, float w, float h) {                       /* a 
         if (mm2) MCALL(mm2, void, Obj, float, const void *)(le, h, mm2);
     }
 }
-static void img_default_material(Obj im);
 void img_set(Obj im, Obj sprite, Col c) {                          /* sprite (sliced) + tint; never a click target */
     if (!mm_is(im, K_IMG)) return;
-    if (sprite && sprite == u_gc_get(h_cog_built)) img_default_material(im);   /* runtime sprite: default UI material */
     static void *mt; if (!mt) mt = mth("UnityEngine.UI", "Image", "set_type", 1);
     F(0x5257600, void (*)(Obj, Obj, void *))(im, sprite, NULL);
     if (mt) MCALL(mt, void, Obj, int, const void *)(im, sprite ? 1 : 0, mt);   /* Sliced (plain rect: Simple) */

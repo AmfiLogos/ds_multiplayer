@@ -195,6 +195,16 @@ static void drop_item_everywhere(jv *save, const char *ig) {
     jv *icd = jpath(save, "EntityContainerSaveData.ItemContainerSaveData");
     for (size_t i = 0; icd && i < icd->cnt; i++) { jdel(jget(icd->v[i], "ItemSaveData"), ig); jdel(jget(icd->v[i], "ItemAutoFixable"), ig); }
 }
+static int cl_run_has_guid(const jv *run, const char *g) {
+    if (!jis(run, JN_OBJ)) return 0;
+    jv *a = jget(run, "Actors");
+    for (size_t i = 0; jis(a, JN_ARR) && i < a->cnt; i++) if (jstreq(jget(a->v[i], "Guid"), g)) return 1;
+    jv *st = jget(run, "Stats");
+    for (size_t i = 0; jis(st, JN_ARR) && i < st->cnt; i++) if (jstreq(jget(st->v[i], "ContributorGuid"), g)) return 1;
+    jv *ut = jget(run, "UnitTotals");
+    for (size_t i = 0; jis(ut, JN_ARR) && i < ut->cnt; i++) if (jstreq(jget(ut->v[i], "ActorGuid"), g)) return 1;
+    return 0;
+}
 void fe_remove_unit(jv *save, const char *gin, int with_gear, jv *gone) {
     char g[64]; snprintf(g, sizeof g, "%s", gin);
     jv *ec = ec_of(save), *ecd = jget(save, "EntityContainerSaveData");
@@ -248,6 +258,16 @@ void fe_remove_unit(jv *save, const char *gin, int with_gear, jv *gone) {
     for (size_t i = 0; bo && i < bo->cnt; ) { if (jstreq(bo->v[i], g)) { char k[64]; snprintf(k, sizeof k, "%s", bo->k[i]); jdel(bo, k); } else i++; }
     jv *rec = jpath(save, "RecreationSaveData.Recreations");
     for (size_t i = 0; jis(rec, JN_ARR) && i < rec->cnt; ) { if (jstreq(jget(rec->v[i], "PerformerGuid"), g)) jarr_del(rec, i); else i++; }
+    jv *cap = jpath(save, "CaptureSaveData.Captures");
+    for (size_t i = 0; jis(cap, JN_ARR) && i < cap->cnt; ) { if (jstreq(jget(cap->v[i], "TargetGuid"), g)) jarr_del(cap, i); else i++; }
+    jv *ammo = jpath(save, "ExpeditionItemSaveData.AmmoConsumed");
+    if (jis(ammo, JN_OBJ)) jdel(ammo, g);
+    jv *clog = jget(save, "CombatLogSaveData");
+    if (jis(clog, JN_OBJ)) {
+        if (cl_run_has_guid(jget(clog, "ActiveRun"), g)) jset(clog, "ActiveRun", jnull());
+        jv *cs = jget(clog, "CompletedSummaries");
+        for (size_t i = 0; jis(cs, JN_ARR) && i < cs->cnt; ) { if (cl_run_has_guid(cs->v[i], g)) jarr_del(cs, i); else i++; }
+    }
     jv *evs = jpath(save, "EventSaveData.EventSourceData.EventInstanceSaveData");
     for (size_t i = 0; evs && evs->t == JN_OBJ && i < evs->cnt; i++) arr_remove_str(jget(evs->v[i], "TargetUnits"), g);
 }
@@ -425,6 +445,8 @@ jv *fe_build_hub(const jv *host, const jv *entries, const char *run_id, const jv
     }
     for (size_t i = 0; i < cl->cnt; i++) fe_remove_unit(hub, cl->v[i]->v[0]->s, 1, removed);
     jfree(cl);
+    jv *clog = jget(hub, "CombatLogSaveData");
+    if (jis(clog, JN_OBJ)) { jset(clog, "ActiveRun", jnull()); jset(clog, "CompletedSummaries", jarr()); }
     /* a hub with no units of its own (wiki hub file): the brought units stand where the template's units stood and get
        its difficulty (fe_hub_hints); without this they took the map's first entity cell and kept their home difficulty */
     if (!old_pos->cnt && hint_spawn) for (size_t i = 0; i < hint_spawn->cnt; i++) jpush(old_pos, jcopy(hint_spawn->v[i]));

@@ -243,8 +243,14 @@ void rig_frame(void *mainflow) {
     if (pf_last_t > 0) { double dt = t_in - pf_last_t; int k = 0; while (k < 6 && dt >= dt_edge[k]) k++; dt_hist[k]++; if (dt > dt_max) dt_max = dt; }
     pf_last_t = t_in;
 #define PF(i) do { double t_ = pf_now(), d_ = t_ - t_part; pf_sum[i] += d_; if (d_ > pf_max[i]) pf_max[i] = d_; t_part = t_; } while (0)
-    static int live = -1;               /* DSRIG_LIVE=1: the owner's MP app, a normal game: no mute, no fps/vSync cap, */
-    if (live < 0) live = getenv("DSRIG_LIVE") != NULL;   /* no window hiding / placement */
+    static int live = -1, minimal = -1, hidewin = -1, space = -1, showwin = -1;
+    if (live < 0) {                     /* DSRIG_LIVE=1: the owner's MP app, a normal game: no mute, no fps/vSync cap, no window hiding */
+        live = getenv("DSRIG_LIVE") != NULL;
+        minimal = getenv("DSRIG_MINIMAL") != NULL;
+        hidewin = getenv("DSRIG_HIDEWIN") != NULL || getenv("DSRIG_BATCH") != NULL;
+        space = getenv("DSRIG_SPACE") != NULL;
+        showwin = getenv("DSRIG_SHOWWIN") != NULL;
+    }
     int64_t f = rig_frames++;
     if (f == 0) {
         const char *e = getenv("DSRIG_FPS"); if (e && atoi(e) > 0) fps = atoi(e);
@@ -259,17 +265,17 @@ void rig_frame(void *mainflow) {
             if (!set_pause) set_pause = icall("UnityEngine.AudioListener::set_pause");
             if (set_pause) set_pause(true);
         }
-        if (!getenv("DSRIG_MINIMAL"))
+        if (!minimal)
         for (int lt = 0; lt <= 3; lt++)                    /* no stack traces on Error/Assert/Warning/Log: A* "Path Failed" */
             F(0x507C1AC, void (*)(int, int, void *))(lt, 0, NULL);   /* spam cost a copy ~80% of its frame time */
         Obj ak = md(0x664A0A8); Obj asf = ak ? AT(ak, 0xB8, Obj) : NULL; Obj act = asf ? AT(asf, 0x18, Obj) : NULL;
-        if (act && !getenv("DSRIG_MINIMAL")) AT(act, 0x48, int32_t) = 0;               /* AstarPath.logPathResults = None */
+        if (act && !minimal) AT(act, 0x48, int32_t) = 0;               /* AstarPath.logPathResults = None */
     }
     if (!live) {
         F(0x5067948, void (*)(float, void *))(0.0f, NULL);   /* AudioListener.volume = 0, every frame (focus handler resets it) */
-        if ((getenv("DSRIG_HIDEWIN") || getenv("DSRIG_BATCH")) && f % 30 == 0) rig_win_frame();
-        if (getenv("DSRIG_SPACE") && f % 30 == 0) rig_win_space_frame();
-        if (getenv("DSRIG_SHOWWIN") && f % 30 == 0) rig_win_place();
+        if (hidewin && f % 30 == 0) rig_win_frame();
+        if (space && f % 30 == 0) rig_win_space_frame();
+        if (showwin && f % 30 == 0) rig_win_place();
     }
     for (RigReq *r = rig_take_requests(); r; ) {
         RigReq *nx = r->next;
@@ -277,7 +283,7 @@ void rig_frame(void *mainflow) {
         r = nx;
     }
     PF(PF_REQ); pf_n++;
-    if (getenv("DSRIG_MINIMAL")) return;
+    if (minimal) return;
     mp_game_poll();                     /* Steam joiner bridge / invites (title screen too) */
     PF(PF_POLL);
     ui_frame();                         /* multiplayer UI: status line, owner tags (title screen too) */

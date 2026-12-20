@@ -82,7 +82,6 @@ static inline Obj u_tr(Obj comp) {                          /* a component's tra
     if (tm_isq(comp, K_GO, 1)) return F(0x50F300C, Obj (*)(Obj, void *))(comp, NULL);
     return (tm_is(comp, K_COMP) ? F(0x50ED864, Obj (*)(Obj, void *))(comp, NULL) : NULL);
 }
-static inline Obj u_go_tr(Obj go) { return (tm_is(go, K_GO) ? F(0x50F300C, Obj (*)(Obj, void *))(go, NULL) : NULL); }
 static inline void u_go_active(Obj go, bool v) { if (go) (tm_is(go, K_GO) ? F(0x50F3520, void (*)(Obj, bool, void *))(go, v, NULL) : (void)0); }
 static inline bool u_go_active_self(Obj go) { return go && (tm_is(go, K_GO) ? F(0x50F3638, bool (*)(Obj, void *))(go, NULL) : false); }
 static inline void u_active(Obj comp, bool v) { if (u_alive(comp)) u_go_active(u_go(comp), v); }
@@ -1362,7 +1361,6 @@ static Obj pcard(int k, int unit) {                          /* small stock card
     u_go_active(u_go(pp), true);
     return pp;
 }
-static int unit_of_guid(const uint8_t g[16]) { for (int i = 0; i < st.nunits; i++) if (!memcmp(st.guid[i], g, 16)) return i; return -1; }
 static int prop_secs_left(void) { int l = TM_PROPOSAL_SECONDS - (int)(now_s() - prop_t0); return l < 0 ? 0 : l; }
 static char prop_ok_s[120], prop_no_s[120], prop_wait_s[400], prop_time_s[120];
 static int scr_rect(Obj comp, float out[4]);

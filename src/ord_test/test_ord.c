@@ -11,11 +11,13 @@ static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 /* ---------------------------------------------------------------- fake objects: klass tag first, like il2cpp */
-enum { K_EV = 1, K_STR, K_ENT, K_LGUID, K_TRADE };
+enum { K_EV = 1, K_STR, K_ENT, K_LGUID, K_TRADE, K_CAPTURE, K_HATCH };
 typedef struct { int k; void *pad; char s[ORD_STR]; } FStr;
 typedef struct { int k; void *pad; ord_guid g; int map; } FEnt;
 typedef struct { int k; void *pad; int n; ord_guid g[ORD_MAX_LIST]; } FList;
 typedef struct { int k; void *pad; ord_trade t; } FTrade;
+typedef struct { int k; void *pad; ord_cap_data c; } FCapture;
+typedef struct { int k; void *pad; ord_hatch_data h; } FHatch;
 
 #define NENT 40
 static FEnt ents[NENT];
@@ -48,10 +50,19 @@ static ord_obj f_lguid_new(const ord_guid *g, int n) {
 }
 static int f_trade_get(ord_obj r, ord_trade *t) { *t = ((FTrade *)r)->t; return 0; }
 static ord_obj f_trade_new(const ord_trade *t) { FTrade *f = track(calloc(1, sizeof *f)); f->k = K_TRADE; f->t = *t; return f; }
+static int f_capture_get(ord_obj r, ord_cap_data *c) { *c = ((FCapture *)r)->c; return 0; }
+static ord_obj f_capture_new(int map, const ord_cap_data *c) {
+    (void)map; FCapture *f = track(calloc(1, sizeof *f)); f->k = K_CAPTURE; f->c = *c; return f;
+}
+static int f_hatch_get(ord_obj r, ord_hatch_data *h) { *h = ((FHatch *)r)->h; return 0; }
+static ord_obj f_hatch_new(int map, const ord_hatch_data *h) {
+    (void)map; FHatch *f = track(calloc(1, sizeof *f)); f->k = K_HATCH; f->h = *h; return f;
+}
 static int setrefs;
 static void f_set_ref(ord_obj o, void *slot, ord_obj v) { (void)o; *(ord_obj *)slot = v; setrefs++; }
 static const ord_env fenv = { f_ent_guid, f_ent_find, f_str_get, f_str_new, f_ev_new, f_lguid_get, f_lguid_new,
-                              f_trade_get, f_trade_new, f_set_ref };
+                              f_trade_get, f_trade_new, f_set_ref, f_capture_get, f_capture_new,
+                              f_hatch_get, f_hatch_new, NULL };
 
 /* ---------------------------------------------------------------- random */
 static uint64_t rs = 0x9E3779B97F4A7C15ULL;
@@ -90,6 +101,23 @@ static void fill_event(const ord_evdef *d, char *ev, int map) {
             for (int k = 0; k < t->n; k++) { rguid(&t->d[k].slot); t->d[k].dest = (int32_t)rnd(); rguid(&t->d[k].owner); t->d[k].amount = (int32_t)rnd(); }
             *(ord_obj *)p = f_trade_new(t); free(t); break;
         }
+        case ORD_F_CAPTURE: {
+            if (rnd() % 5 == 0) { *(ord_obj *)p = NULL; break; }
+            ord_cap_data c; memset(&c, 0, sizeof c);
+            c.source = (int32_t)(rnd() & 3);
+            if ((c.has_actor = rnd() & 1)) c.actor = rent(map)->g;
+            if ((c.has_target = rnd() & 1)) c.target = rent(map)->g;
+            rguid(&c.actor_guid); rguid(&c.target_guid); rguid(&c.item_guid);
+            c.accepted = rnd() & 1; c.ended = rnd() & 1;
+            *(ord_obj *)p = f_capture_new(map, &c); break;
+        }
+        case ORD_F_HATCH: {
+            if (rnd() % 5 == 0) { *(ord_obj *)p = NULL; break; }
+            ord_hatch_data h; memset(&h, 0, sizeof h);
+            if ((h.has_owner = rnd() & 1)) h.owner = rent(map)->g;
+            if ((h.has_egg = rnd() & 1)) h.egg = rent(map)->g;
+            *(ord_obj *)p = f_hatch_new(map, &h); break;
+        }
         }
     }
 }
@@ -119,6 +147,14 @@ static int same_field(int kind, const char *a, const char *b) {
             if (memcmp(&x->t.d[k].slot, &y->t.d[k].slot, 16) || x->t.d[k].dest != y->t.d[k].dest ||
                 memcmp(&x->t.d[k].owner, &y->t.d[k].owner, 16) || x->t.d[k].amount != y->t.d[k].amount) return 0;
         return 1;
+    }
+    case ORD_F_CAPTURE: {
+        FCapture *x = *(FCapture **)a, *y = *(FCapture **)b;
+        return (!x && !y) || (x && y && !memcmp(&x->c, &y->c, sizeof x->c));
+    }
+    case ORD_F_HATCH: {
+        FHatch *x = *(FHatch **)a, *y = *(FHatch **)b;
+        return (!x && !y) || (x && y && !memcmp(&x->h, &y->h, sizeof x->h));
     }
     }
     return 0;
@@ -552,11 +588,30 @@ static void test_qslot(void) {
     free(p); free(host); free(guest); free(other);
 }
 
+static ord_obj f_ev_new_25846389(const ord_evdef *d) {
+    (void)d; char *o = track(calloc(1, 0x18)); *(int *)o = K_EV; return o;   /* exact 0x18-byte 25846389 layout: ASan catches any OOB */
+}
+static size_t f_ev_size_25846389(const ord_evdef *d) { return d->id == 65 ? 0x18 : 0; }
+static void test_dual_build_research(void) {
+    const ord_evdef *d = ord_event_by_name("ResearchTaskGenerateRequested");
+    CHECK(d && d->id == 65 && d->nf == 3, "ResearchTaskGenerateRequested has 3 fields");
+    ord_env old_env = fenv; old_env.ev_new = f_ev_new_25846389; old_env.ev_size = f_ev_size_25846389;
+    ord_msg m = { 0 }; m.kind = ORD_K_EVENT; m.ev = d; m.evobj = f_ev_new_25846389(d);
+    *(ord_obj *)((char *)m.evobj + 0x10) = f_str_new("RESEARCH_Test");
+    ord_wbuf w = { 0 };
+    CHECK(ord_msg_write(&old_env, &w, &m) == 0, "25846389 research write");
+    ord_msg r = { 0 };
+    CHECK(ord_msg_read(&old_env, w.p, w.n, &r) == 0 && r.evobj != NULL, "25846389 research read");
+    CHECK(same_field(ORD_F_STR, (char *)m.evobj + 0x10, (char *)r.evobj + 0x10), "25846389 research key");
+    free(w.p);
+}
+
 int main(void) {
     test_map_kind();
     for (int i = 0; i < NENT; i++) { ents[i].k = K_ENT; rguid(&ents[i].g); }
     test_header();
     test_events();
+    test_dual_build_research();
     test_interaction_mem();
     test_tierb();
     test_qslot();

@@ -91,9 +91,80 @@ static ord_obj or_ent(const ord_env *env, ord_rbuf *r, int map) {
 }
 
 /* ---------------------------------------------------------------- Tier A events */
+static size_t field_size(uint8_t kind) {
+    switch (kind) {
+    case ORD_F_I32: return 4;
+    case ORD_F_U8: return 1;
+    case ORD_F_GUID: return 16;
+    case ORD_F_NGUID: return 20;
+    case ORD_F_NI32: return 8;
+    case ORD_F_NU8: return 2;
+    case ORD_F_V2I: return 8;
+    case ORD_F_STR: case ORD_F_ENT: case ORD_F_LGUID: case ORD_F_TRADE:
+    case ORD_F_CAPTURE: case ORD_F_HATCH: return sizeof(ord_obj);
+    default: return 0;
+    }
+}
+static int write_default_field(ord_wbuf *w, uint8_t kind) {
+    static const ord_guid z;
+    switch (kind) {
+    case ORD_F_I32: ow_i32(w, 0); return 0;
+    case ORD_F_U8: ow_u8(w, 0); return 0;
+    case ORD_F_GUID: ow_guid(w, &z); return 0;
+    case ORD_F_NGUID: case ORD_F_NI32: case ORD_F_NU8: case ORD_F_ENT:
+    case ORD_F_TRADE: case ORD_F_CAPTURE: case ORD_F_HATCH: ow_u8(w, 0); return 0;
+    case ORD_F_STR: ow_str(w, NULL); return 0;
+    case ORD_F_LGUID: ow_u16(w, 0xFFFF); return 0;
+    case ORD_F_V2I: ow_i32(w, 0); ow_i32(w, 0); return 0;
+    default: return -1;
+    }
+}
+static void skip_field(ord_rbuf *r, uint8_t kind) {
+    ord_guid g; char s[ORD_STR];
+    switch (kind) {
+    case ORD_F_I32: (void)or_i32(r); break;
+    case ORD_F_U8: (void)or_u8(r); break;
+    case ORD_F_GUID: or_guid(r, &g); break;
+    case ORD_F_NGUID: (void)or_optguid(r, &g); break;
+    case ORD_F_NI32: if (or_u8(r) == 1) (void)or_i32(r); break;
+    case ORD_F_NU8: if (or_u8(r) == 1) (void)or_u8(r); break;
+    case ORD_F_STR: (void)or_str(r, s, sizeof s); break;
+    case ORD_F_ENT: (void)or_optguid(r, &g); break;
+    case ORD_F_LGUID: {
+        uint16_t n = or_u16(r);
+        if (n == 0xFFFF) break;
+        if (n > ORD_MAX_LIST) { r->err = 1; break; }
+        for (int k = 0; k < n; k++) or_guid(r, &g);
+        break;
+    }
+    case ORD_F_V2I: (void)or_i32(r); (void)or_i32(r); break;
+    case ORD_F_TRADE:
+        if (or_u8(r)) {
+            (void)or_i32(r); or_guid(r, &g); uint16_t n = or_u16(r);
+            if (n > ORD_MAX_DELIV) { r->err = 1; break; }
+            for (int k = 0; k < n; k++) { or_guid(r, &g); (void)or_i32(r); or_guid(r, &g); (void)or_i32(r); }
+        }
+        break;
+    case ORD_F_CAPTURE:
+        if (or_u8(r)) {
+            (void)or_i32(r); (void)or_optguid(r, &g); (void)or_optguid(r, &g);
+            or_guid(r, &g); or_guid(r, &g); or_guid(r, &g); (void)or_u8(r); (void)or_u8(r);
+        }
+        break;
+    case ORD_F_HATCH:
+        if (or_u8(r)) { (void)or_optguid(r, &g); (void)or_optguid(r, &g); }
+        break;
+    default: r->err = 1;
+    }
+}
 int ord_ev_write(const ord_env *env, ord_wbuf *w, const ord_evdef *d, ord_obj ev) {
+    size_t esz = env->ev_size ? env->ev_size(d) : 0;
     for (int i = 0; i < d->nf; i++) {
         const ord_field *f = &d->f[i];
+        if (esz && (size_t)f->off + field_size(f->kind) > esz) {
+            if (write_default_field(w, f->kind)) return -1;
+            continue;
+        }
         char *p = (char *)ev + f->off;
         switch (f->kind) {
         case ORD_F_I32: ow_i32(w, *(int32_t *)p); break;
@@ -125,6 +196,23 @@ int ord_ev_write(const ord_env *env, ord_wbuf *w, const ord_evdef *d, ord_obj ev
             free(t);
             break;
         }
+        case ORD_F_CAPTURE: {
+            ord_cap_data c; memset(&c, 0, sizeof c);
+            ord_obj obj = *(ord_obj *)p;
+            if (!obj || !env->capture_get || env->capture_get(obj, &c)) { ow_u8(w, 0); break; }
+            ow_u8(w, 1); ow_i32(w, c.source);
+            ow_optguid(w, c.has_actor, &c.actor); ow_optguid(w, c.has_target, &c.target);
+            ow_guid(w, &c.actor_guid); ow_guid(w, &c.target_guid); ow_guid(w, &c.item_guid);
+            ow_u8(w, c.accepted ? 1 : 0); ow_u8(w, c.ended ? 1 : 0);
+            break;
+        }
+        case ORD_F_HATCH: {
+            ord_hatch_data h; memset(&h, 0, sizeof h);
+            ord_obj obj = *(ord_obj *)p;
+            if (!obj || !env->hatch_get || env->hatch_get(obj, &h)) { ow_u8(w, 0); break; }
+            ow_u8(w, 1); ow_optguid(w, h.has_owner, &h.owner); ow_optguid(w, h.has_egg, &h.egg);
+            break;
+        }
         default: return -1;
         }
     }
@@ -134,8 +222,13 @@ int ord_ev_write(const ord_env *env, ord_wbuf *w, const ord_evdef *d, ord_obj ev
 ord_obj ord_ev_read(const ord_env *env, ord_rbuf *r, const ord_evdef *d, int map) {
     ord_obj ev = env->ev_new(d);
     if (!ev) return NULL;
+    size_t esz = env->ev_size ? env->ev_size(d) : 0;
     for (int i = 0; i < d->nf && !r->err; i++) {
         const ord_field *f = &d->f[i];
+        if (esz && (size_t)f->off + field_size(f->kind) > esz) {
+            skip_field(r, f->kind);
+            continue;
+        }
         char *p = (char *)ev + f->off;
         switch (f->kind) {
         case ORD_F_I32: *(int32_t *)p = or_i32(r); break;
@@ -167,6 +260,23 @@ ord_obj ord_ev_read(const ord_env *env, ord_rbuf *r, const ord_evdef *d, int map
             }
             if (!r->err) env->set_ref(ev, p, env->trade_new(t));
             free(t);
+            break;
+        }
+        case ORD_F_CAPTURE: {
+            if (!or_u8(r)) break;   /* stays null */
+            ord_cap_data c; memset(&c, 0, sizeof c);
+            c.source = or_i32(r);
+            c.has_actor = or_optguid(r, &c.actor); c.has_target = or_optguid(r, &c.target);
+            or_guid(r, &c.actor_guid); or_guid(r, &c.target_guid); or_guid(r, &c.item_guid);
+            c.accepted = or_u8(r); c.ended = or_u8(r);
+            if (!r->err && env->capture_new) env->set_ref(ev, p, env->capture_new(map, &c));
+            break;
+        }
+        case ORD_F_HATCH: {
+            if (!or_u8(r)) break;   /* stays null */
+            ord_hatch_data h; memset(&h, 0, sizeof h);
+            h.has_owner = or_optguid(r, &h.owner); h.has_egg = or_optguid(r, &h.egg);
+            if (!r->err && env->hatch_new) env->set_ref(ev, p, env->hatch_new(map, &h));
             break;
         }
         default: r->err = 1;
@@ -344,6 +454,10 @@ void ord_owner(const ord_env *env, const ord_msg *m, ord_guid *out) {
             char *p = (char *)m->evobj + f->off;
             if (f->kind == ORD_F_GUID) { memcpy(out, p, 16); return; }
             if (f->kind == ORD_F_ENT && *(ord_obj *)p && env->ent_guid(*(ord_obj *)p, out)) return;
+            if (f->kind == ORD_F_CAPTURE && *(ord_obj *)p && env->capture_get) {
+                ord_cap_data c;
+                if (!env->capture_get(*(ord_obj *)p, &c)) { *out = c.has_actor ? c.actor : c.actor_guid; return; }
+            }
         }
         if (m->ev && (m->ev->flags & ORD_EF_SELOWNER) && m->ctx.nsel > 0) *out = m->ctx.sel[0];
         return;

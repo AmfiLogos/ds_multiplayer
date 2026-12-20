@@ -269,6 +269,7 @@ static void material(const char *key, char *out, size_t n) {
     b = e; while (b > 0 && !(k[b - 1] >= 'A' && k[b - 1] <= 'Z')) b--;
     if (b) b--;
     if (b >= 5 && !strncmp(k + b - 5, "Blood", 5) && !strncmp(k + b, "Wood", 4)) b -= 5;   /* BloodWood */
+    if (b >= 5 && !strncmp(k + b - 5, "Black", 5) && !strncmp(k + b, "Carapace", 8)) b -= 5; /* BlackCarapace */
     snprintf(out, n, "%.*s", (int)(e - b), k + b);
 }
 int mu_look_random(mu_look *u) {
@@ -288,14 +289,14 @@ int mu_look_random(mu_look *u) {
     }
     /* the player's items by kind (the wiki's list, kinds from the game's ItemTable) */
     enum { WEAPON, ARMOUR, HEAD, OFF, NK };
-    static char keys[NK][48][48]; static int nk[NK] = { -1 };
+    static char keys[NK][128][48]; static int nk[NK] = { -1 };
     if (nk[0] < 0) {
         memset(nk, 0, sizeof nk);
         for (int i = 0; ; i++) {
             const char *k = wk_item_key(i); if (!k || !*k) break;
             int st = item_sub(k), kind = st > 100 && st < 199 && !ends(k, "Arrow") ? WEAPON : st == 303 ? ARMOUR
                                     : st == 301 || st == 302 ? HEAD : st == 304 || st == 401 ? OFF : -1;
-            if (kind >= 0 && nk[kind] < 48) snprintf(keys[kind][nk[kind]++], sizeof keys[0][0], "%s", k);
+            if (kind >= 0 && nk[kind] < 128) snprintf(keys[kind][nk[kind]++], sizeof keys[0][0], "%s", k);
         }
         mu_log("look: random gear pool: %d weapons, %d armours, %d helmets / hoods, %d shields / torches", nk[WEAPON], nk[ARMOUR], nk[HEAD], nk[OFF]);
     }
@@ -307,19 +308,19 @@ int mu_look_random(mu_look *u) {
         for (int j = 0; j < nkd; j++) seen |= !strcmp(kinds[j], w);
         if (!seen && nkd < 16) kinds[nkd++] = w;
     }
-    const char *kd = kinds[rnd() % (unsigned)nkd]; int of[48], no = 0;
-    for (int i = 0; i < nk[WEAPON]; i++) if (!strcmp(wkind(keys[WEAPON][i]), kd)) of[no++] = i;
+    const char *kd = kinds[rnd() % (unsigned)nkd]; int of[128], no = 0;
+    for (int i = 0; i < nk[WEAPON] && no < 128; i++) if (!strcmp(wkind(keys[WEAPON][i]), kd)) of[no++] = i;
     const char *wp = keys[WEAPON][of[rnd() % (unsigned)no]];
     char mat[32]; material(wp, mat, sizeof mat);
     snprintf(u->gear[u->ngear++], sizeof u->gear[0], "%s", wp);
-    /* armour, head (2 in 3), off-hand (1 in 2 with a sword, mace, club or spear): the weapon's material when there is one */
+    /* armour, head (2 in 3), off-hand (1 in 2 with a sword, mace or club; spear is 2H): the weapon's material when there is one */
     for (int kind = ARMOUR; kind < NK; kind++) {
         if (!nk[kind]) continue;
         if (kind == HEAD && rnd() % 3 == 0) continue;
-        int one_hand = (ends(wp, "Sword") && !ends(wp, "GreatSword")) || ends(wp, "Mace") || ends(wp, "Club") || ends(wp, "Spear");
+        int one_hand = (ends(wp, "Sword") && !ends(wp, "GreatSword")) || ends(wp, "Mace") || ends(wp, "Club");
         if (kind == OFF && (!one_hand || rnd() % 2)) continue;
-        int same[48], ns = 0;
-        for (int i = 0; i < nk[kind]; i++) { char m[32]; material(keys[kind][i], m, sizeof m); if (mat[0] && !strcmp(m, mat)) same[ns++] = i; }
+        int same[128], ns = 0;
+        for (int i = 0; i < nk[kind] && ns < 128; i++) { char m[32]; material(keys[kind][i], m, sizeof m); if (mat[0] && !strcmp(m, mat)) same[ns++] = i; }
         int i = ns ? same[rnd() % (unsigned)ns] : (int)(rnd() % (unsigned)nk[kind]);
         snprintf(u->gear[u->ngear++], sizeof u->gear[0], "%s", keys[kind][i]);
     }

@@ -11,17 +11,50 @@ _Static_assert(MUC_FP == WK_FP, "mu_card_tables.h and pvp_wiki_tables.h come fro
 static int has(const int *a, int n, int v) { for (int i = 0; i < n; i++) if (a[i] == v) return 1; return 0; }
 static int has_s(const char *const *a, int n, const char *v) { for (int i = 0; i < n; i++) if (!strcmp(a[i], v)) return 1; return 0; }
 
+static int tree_has(int t, int sk) { for (int i = MUC_TREE_SK_AT[t]; i < MUC_TREE_SK_AT[t + 1]; i++) if (MUC_TREE_SK[i] == sk) return 1; return 0; }
+/* builder.js bgSubTrees: Update 4 picks 1 natural sub-tree per paired main family (explicit b->bgsubs,
+   else first family sub-tree with a learned skill not in b->trees, else the family's base sub-tree). */
+static int bg_sub_trees(const wk_build *b, int *out, int cap) {
+    int n = 0;
+    if (b->bg < 0 || !MUC_BG_OK[b->bg]) return 0;
+    int s0 = MUC_BG_SUB_AT[b->bg], s1 = MUC_BG_SUB_AT[b->bg + 1];
+    for (int mi = MUC_BG_MAIN_AT[b->bg]; mi < MUC_BG_MAIN_AT[b->bg + 1]; mi++) {
+        int m = MUC_BG_MAIN[mi], fams[8], nf = 0;
+        for (int si = s0; si < s1; si++) {
+            int s = MUC_BG_SUB[si];
+            if (s >= 0 && s < WK_TREE_N && WK_TREE_PM[s] == m && !has(fams, nf, s) && nf < 8) fams[nf++] = s;
+        }
+        if (!nf) continue;
+        int pick = -1;
+        if (nf > 1) {
+            for (int k = 0; k < b->nbgsubs; k++) if (has(fams, nf, b->bgsubs[k])) { pick = b->bgsubs[k]; break; }
+            if (pick < 0) {
+                for (int fi = 0; fi < nf && pick < 0; fi++) {
+                    if (has(b->trees, b->ntrees, fams[fi])) continue;
+                    for (int li = 0; li < b->nlearned; li++) if (tree_has(fams[fi], b->learned[li])) { pick = fams[fi]; break; }
+                }
+            }
+        }
+        if (pick < 0) pick = fams[0];
+        if (!has(out, n, pick) && n < cap) out[n++] = pick;
+    }
+    for (int si = s0; si < s1; si++) {
+        int s = MUC_BG_SUB[si];
+        if (s >= 0 && s < WK_TREE_N && WK_TREE_PM[s] < 0 && !has(out, n, s) && n < cap) out[n++] = s;
+    }
+    return n;
+}
 /* builder.js activeTrees: the background's weapon trees, its auxiliary trees (no duplicates), then inscription trees */
 static int active_trees(const wk_build *b, int *out) {
     int n = 0;
     if (b->bg >= 0 && MUC_BG_OK[b->bg]) {
         for (int i = MUC_BG_MAIN_AT[b->bg]; i < MUC_BG_MAIN_AT[b->bg + 1]; i++) if (!has(out, n, MUC_BG_MAIN[i])) out[n++] = MUC_BG_MAIN[i];
-        for (int i = MUC_BG_SUB_AT[b->bg]; i < MUC_BG_SUB_AT[b->bg + 1]; i++) if (!has(out, n, MUC_BG_SUB[i])) out[n++] = MUC_BG_SUB[i];
+        int bs[16], nbs = bg_sub_trees(b, bs, 16);
+        for (int i = 0; i < nbs; i++) if (!has(out, n, bs[i])) out[n++] = bs[i];
     }
     for (int i = 0; i < b->ntrees; i++) { int t = b->trees[i]; if (MUC_TREE_KIND[t] >= 0 && !has(out, n, t)) out[n++] = t; }
     return n;
 }
-static int tree_has(int t, int sk) { for (int i = MUC_TREE_SK_AT[t]; i < MUC_TREE_SK_AT[t + 1]; i++) if (MUC_TREE_SK[i] == sk) return 1; return 0; }
 /* treeOfSkillFor: the first of the unit's trees holding the skill, -1 none */
 static int tree_of(const int *at, int nat, int sk) { for (int i = 0; i < nat; i++) if (tree_has(at[i], sk)) return at[i]; return -1; }
 
@@ -60,7 +93,8 @@ int mu_card_of(const wk_build *b, mu_card *o) {
         else { o->passive[o->npassive].tree = WK_TREE[t_]; o->passive[o->npassive++].invested = has(inv, ninv, t_); } } } while (0)
     if (b->bg >= 0 && MUC_BG_OK[b->bg]) {
         for (int i = MUC_BG_MAIN_AT[b->bg]; i < MUC_BG_MAIN_AT[b->bg + 1]; i++) PUSH(MUC_BG_MAIN[i]);
-        for (int i = MUC_BG_SUB_AT[b->bg]; i < MUC_BG_SUB_AT[b->bg + 1]; i++) PUSH(MUC_BG_SUB[i]);
+        int bs[16], nbs = bg_sub_trees(b, bs, 16);
+        for (int i = 0; i < nbs; i++) PUSH(bs[i]);
     }
     for (int i = 0; i < ninv; i++) if (!has(b->trees, b->ntrees, inv[i])) PUSH(inv[i]);
 #undef PUSH

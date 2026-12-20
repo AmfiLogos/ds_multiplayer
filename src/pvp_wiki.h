@@ -34,6 +34,7 @@ typedef struct wk_build {
     int nacq, acq[WK_MAX_LIST];
     int has_elix, elix[6];
     int ncond, cond[8];                /* per condition group: option index + 1, 0 none */
+    int nbgsubs, bgsubs[8];            /* Update 4: non-default natural sub-tree picks (WK_TREE indices) */
 } wk_build;
 
 /* `text` = a full builder URL (…?team=CODE or #team=CODE) or the bare CODE. Returns the number of units (>= 1) or -1

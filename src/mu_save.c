@@ -233,7 +233,7 @@ static int unit_build(const jv *s, const jv *gv, wk_build *out, mu_save_extra *x
     double lv = jnumv(jget(prog, "Level")); long L = lv ? (long)floor(lv + 0.5) : 1;
     if (L < 1) L = 1; if (L > WU_MAX_LEVEL) L = WU_MAX_LEVEL;              /* Math.max(1, Math.min(maxLevel, round)) */
     jset(b, "lvl", jnum_i(L));
-    jset(b, "offer", jstrv("Least")); jset(b, "roll", jstrv("avg"));
+    jset(b, "offer", jstrv("Ordinary")); jset(b, "roll", jstrv("avg"));
     jset(b, "race", jstrv(WK_RACE[race]));
     if (bg >= 0) jset(b, "bg", jstrv(WK_BG[bg]));
     /* talents: ProgressionStats.Talent<Major> -1..3 = WK_TIER 0..4 (pvp_build writes tier - 1); none = unset */
@@ -279,8 +279,37 @@ static int unit_build(const jv *s, const jv *gv, wk_build *out, mu_save_extra *x
     jset(b, "inds", ji); jset(b, "savedInds", jsi);
     jv *jso = jarr(); for (int i = 0; i < ns; i++) jpush(jso, jstrv(WK_SOUL[souls[i]])); jset(b, "souls", jso);
     jv *jac = jarr(); for (int i = 0; i < na; i++) jpush(jac, jstrv(WK_ACQ[acq[i]])); jset(b, "acqInds", jac);
-    /* trees beyond the background's become inscription trees, the ones with a learned skill first */
+    /* trees beyond the background's become inscription trees, the ones with a learned skill first.
+       Update 4: pick each main family's actual rolled natural sub-tree from SkillTrees.Sub (preferring
+       a sibling NOT granted by a held tree inscription), matching builder.js dsbSaveUnitToBuild. */
     const jv *trees = jget(st, "SkillTrees"), *lbt = jget(st, "LearnedSkills");
+    int is_ti[WK_TREE_N] = { 0 };
+    for (int i = 0; i < nc; i++) {
+        for (int t = 0; t < WK_TREE_N; t++) if (WU_TREE_INSC[t] && !strcmp(WU_TREE_INSC[t], WK_INSC[inscs[i]])) is_ti[t] = 1;
+    }
+    int sub_owned[WK_MAX_LIST], nso = 0;
+    const jv *sub_arr = jget(trees, "Sub");
+    for (size_t i = 0; sub_arr && sub_arr->t == JN_ARR && i < sub_arr->cnt; i++) {
+        int t = sx(WK_TREE, WK_TREE_N, sub_arr->v[i]);
+        if (t >= 0) push_i(sub_owned, &nso, WK_MAX_LIST, t);
+    }
+    int nat_sub[4] = { -1, -1, -1, -1 };
+    jv *jbs = jobj(); int nbs = 0;
+    if (bg >= 0) {
+        for (int q = 0; q < 4; q++) {
+            int def = WU_BG_SUBS[bg][q];
+            if (def < 0) continue;
+            int pm = WK_TREE_PM[def], pick = -1;
+            if (pm >= 0) {
+                for (int i = 0; i < nso; i++) if (WK_TREE_PM[sub_owned[i]] == pm && !is_ti[sub_owned[i]]) { pick = sub_owned[i]; break; }
+                if (pick < 0) for (int i = 0; i < nso; i++) if (WK_TREE_PM[sub_owned[i]] == pm) { pick = sub_owned[i]; break; }
+            }
+            if (pick < 0) pick = def;
+            nat_sub[q] = pick;
+            if (pm >= 0 && pick != def) { jset(jbs, WK_TREE[pm], jstrv(WK_TREE[pick])); nbs++; }
+        }
+    }
+    if (nbs) jset(b, "bgsubs", jbs); else jfree(jbs);
     int extra[WK_MAX_LIST], ne = 0;
     static const char *const PART[3] = { "Main", "Sub", "Other" };
     for (int p = 0; p < 3; p++) {
@@ -288,7 +317,7 @@ static int unit_build(const jv *s, const jv *gv, wk_build *out, mu_save_extra *x
         for (size_t i = 0; a && a->t == JN_ARR && i < a->cnt; i++) {
             int t = sx(WK_TREE, WK_TREE_N, a->v[i]);
             if (t < 0) { unknown(&U, "tree", a->v[i]); continue; }
-            int nat = 0; if (bg >= 0) for (int q = 0; q < 4; q++) if (WU_BG_MAINS[bg][q] == t || WU_BG_SUBS[bg][q] == t) nat = 1;
+            int nat = 0; if (bg >= 0) for (int q = 0; q < 4; q++) if (WU_BG_MAINS[bg][q] == t || nat_sub[q] == t) nat = 1;
             if (!nat) push_i(extra, &ne, WK_MAX_LIST, t);
         }
     }

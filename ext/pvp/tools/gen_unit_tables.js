@@ -26,9 +26,16 @@ out += `#define WU_GAME_BUILD ${q(index.steam_buildid)}\n#define WU_GAME_VERSION
 const gsf = k => { if (!GS[k]) throw new Error('missing ' + k); return GS[k].FloatValues; };
 out += `static const float WU_TALENT[${TIER.length}][6][2] = {\n` + TIER.map(t => '  { ' + MAJ.map(m => { const v = gsf(`GAMESYSTEM_LevelUp_Talent${m}${t}`); return `{ ${num(v[0])}, ${num(v[1])} }`; }).join(', ') + ' }').join(',\n') + ' };\n';
 TIER.forEach(t => { const r = D.tiers.range[t], g = gsf(`GAMESYSTEM_LevelUp_TalentStrength${t}`); if (r[0] !== g[0] || r[1] !== g[1]) diff('talent range ' + t, r, g); });
-const offer = gsf('GAMESYSTEM_LevelUp_StatIncreaseFactorByOffering');
+const offerTab = gsf('GAMESYSTEM_LevelUp_StatIncreaseFactorByOffering');
+/* Update 4 (DS_B.0.4.38+, code_truths.json builder_levelup_growth): LevelUpHelper.PrayLevelUp hardcodes 1.0f for player
+   prayers (Ordinary) while GameSystemTable still holds dead [1.0, 1.2, 1.5]. When D.offerLocked is true, use the
+   code-truth factors from D.offer ({ 1, 1, 1.5 }) so default Ordinary builds get 1.0x stats instead of +20%. */
+const offer = D.offerLocked ? ['Least', 'Ordinary', 'Plentiful'].map(o => D.offer[o]) : offerTab;
 out += `static const float WU_OFFER[3] = { ${offer.map(num).join(', ')} };   /* Least, Ordinary, Plentiful */\n`;
-['Least', 'Ordinary', 'Plentiful'].forEach((o, i) => { if (Math.abs(D.offer[o] - offer[i]) > 1e-6) diff('offering factor ' + o, D.offer[o], offer[i]); });
+['Least', 'Ordinary', 'Plentiful'].forEach((o, i) => {
+  if (D.offerLocked && o === 'Ordinary') return;
+  if (Math.abs(D.offer[o] - offerTab[i]) > 1e-6) diff('offering factor ' + o, D.offer[o], offerTab[i]);
+});
 const sp = ['DefaultMainSkillPoint', 'DefaultSubSkillPoint', 'MainSkillPointIncrease', 'SubSkillPointIncrease'].map(k => gsf('GAMESYSTEM_LevelUp_' + k)[0]);
 out += `static const int WU_SP[4] = { ${sp.join(', ')} };   /* main at level 1, sub at level 1, main per level-up, sub per level-up */\n`;
 [['mainSP0', 0], ['subSP0', 1], ['mainSPI', 2], ['subSPI', 3]].forEach(([k, i]) => { if (D.consts[k] !== sp[i]) diff('skill points ' + k, D.consts[k], sp[i]); });
@@ -68,9 +75,22 @@ const trees4 = a => { const o = a.map(tIdx); while (o.length < 4) o.push(-1); re
 out += `static const signed char WU_BG_MAINS[WK_BG_N][4] = { ${X.BG.map(k => { const g = list(TRAIT[k].AvaliableMainSkillTreeTypes);
   const b = (D.bg[k] || {}).mains || []; if (JSON.stringify(b) !== JSON.stringify(g)) diff('background weapon trees ' + k, b, g);
   g.forEach(t => { if (tIdx(t) < 0) diff('tree missing from the link index ' + t, null, t); }); return trees4(g); }).join(', ')} };\n`;
-out += `static const signed char WU_BG_SUBS[WK_BG_N][4] = { ${X.BG.map(k => { const g = list(TRAIT[k].AvaliableSubSkillTreeTypes);
-  const b = ((D.bg[k] || {}).subs || []).map(p => p[0]); if (JSON.stringify(b) !== JSON.stringify(g)) diff('background sub trees ' + k, b, g);
-  return trees4(g); }).join(', ')} };\n`;
+out += `static const signed char WU_BG_SUBS[WK_BG_N][4] = { ${X.BG.map(k => {
+  const rawG = list(TRAIT[k].AvaliableSubSkillTreeTypes);
+  const dSubs = ((D.bg[k] || {}).subs || []).map(p => Array.isArray(p) ? p[0] : p);
+  let def;
+  if (rawG.length) {
+    if (JSON.stringify(dSubs) !== JSON.stringify(rawG)) diff('background sub trees ' + k, dSubs, rawG);
+    def = rawG;
+  } else {
+    /* Update 4 (DS_B.0.4.38+): TraitTable.AvaliableSubSkillTreeTypes is empty; RecruitHelper.DetermineSubSkillTrees
+       pairs each main tree with 1..2 sub-trees and rolls 1 per family. Store the default (first) sub-tree per family. */
+    const mains = list(TRAIT[k].AvaliableMainSkillTreeTypes);
+    dSubs.forEach(t => { const pm = (D.trees[t] || {}).pm; if (pm && mains.indexOf(pm) < 0) diff('background sub tree parent ' + k + '/' + t, pm, mains); });
+    def = mains.map(m => dSubs.find(t => (D.trees[t] || {}).pm === m)).filter(Boolean);
+  }
+  return trees4(def);
+}).join(', ')} };\n`;
 /* tree kind, aptitude stat (SkillPointCostCalculator; same tree->stat pairs as the builder's D.apt, checked to exist in
    StatusValueTable), the tree inscription affecter (AFFECTER_<Tree>Inscription, or <Tree without Magic>Inscription) */
 const treeInsc = t => [`AFFECTER_${t}Inscription`, `AFFECTER_${t.replace(/Magic$/, '')}Inscription`].find(k => TRAIT[k]) || null;
@@ -146,5 +166,5 @@ out += `static const wu_pgrant WU_PG[WK_SKILL_N] = {\n` + X.SKILL.map(k => { con
   if (!g) return '  { 0 }';
   const thr = (g.thr || []).slice(0, 8);
   return `  { 1, ${g.cond ? 1 : 0}, ${thr.length}, ${q(g.aff || null)}, { ${thr.length ? thr.join(', ') : '0'} }, ${g.per != null ? num(g.per) : -1}, ${q((g.adj || []).map(a => a[0] + '=' + num(a[1])).join(';'))} }`; }).join(',\n') + ' };\n';
-process.stdout.write(out);
 process.stderr.write(`${diffs} difference(s) between the builder data and the game tables\n`);
+process.stdout.write(out, () => process.exit(0));

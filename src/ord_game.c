@@ -283,9 +283,11 @@ static int classes_ok;
 static void classes_init(void) {
     if (classes_ok) return;
     classes_ok = 1;
+    int ref = rig_is_ref_build();
     for (int i = 0; i < ord_event_count && i < 256; i++) {
         ev_klass[i] = class_by_name(ord_event_table[i].ns, ord_event_table[i].name);
-        if (!ev_klass[i]) rig_log("ord: class %s.%s not found", ord_event_table[i].ns, ord_event_table[i].name);
+        if (!ev_klass[i] && !(ref && ord_event_table[i].id >= 86 && ord_event_table[i].id < 200))
+            rig_log("ord: class %s.%s not found", ord_event_table[i].ns, ord_event_table[i].name);
     }
 }
 static ord_obj g_ev_new(const ord_evdef *d) {
@@ -346,9 +348,72 @@ static ord_obj g_trade_new(const ord_trade *t) {
     return r;
 }
 static void g_set_ref(ord_obj o, void *slot, ord_obj v) { SETREF(o, slot, v); }
+/* Update 4: CaptureData (Refactor.CaptureData) & HatchData (Refactor.HatchData) by-name (no fixed TypeInfo RVA needed). */
+static void *capture_cls, *hatch_cls;
+static int g_capture_get(ord_obj cap, ord_cap_data *c) {
+    if (!cap) return -1;
+    memset(c, 0, sizeof *c);
+    c->source = ATF(cap, "Refactor", "CaptureData", "<Source>k__BackingField", 0x10, int32_t);
+    Obj a = ATF(cap, "Refactor", "CaptureData", "<Actor>k__BackingField", 0x18, Obj);
+    Obj t = ATF(cap, "Refactor", "CaptureData", "<Target>k__BackingField", 0x28, Obj);
+    c->has_actor = (uint8_t)g_ent_guid(a, &c->actor);
+    c->has_target = (uint8_t)g_ent_guid(t, &c->target);
+    memcpy(&c->actor_guid, (char *)cap + RFO("Refactor", "CaptureData", "<ActorGuid>k__BackingField", 0x30), 16);
+    memcpy(&c->target_guid, (char *)cap + RFO("Refactor", "CaptureData", "<TargetGuid>k__BackingField", 0x40), 16);
+    memcpy(&c->item_guid, (char *)cap + RFO("Refactor", "CaptureData", "<ItemGuid>k__BackingField", 0x50), 16);
+    c->accepted = ATF(cap, "Refactor", "CaptureData", "<Accepted>k__BackingField", 0x60, uint8_t) ? 1 : 0;
+    c->ended = ATF(cap, "Refactor", "CaptureData", "_ended", 0x61, uint8_t) ? 1 : 0;
+    return 0;
+}
+static ord_obj g_capture_new(int map, const ord_cap_data *c) {
+    if (!capture_cls) capture_cls = class_by_name("Refactor", "CaptureData");
+    if (!capture_cls) return NULL;
+    Obj o = hold(obj_alloc(capture_cls));
+    if (!o) return NULL;
+    ATF(o, "Refactor", "CaptureData", "<Source>k__BackingField", 0x10, int32_t) = c->source;
+    SETREF(o, (char *)o + RFO("Refactor", "CaptureData", "<Actor>k__BackingField", 0x18), c->has_actor ? g_ent_find(map, &c->actor) : NULL);
+    SETREF(o, (char *)o + RFO("Refactor", "CaptureData", "<Target>k__BackingField", 0x28), c->has_target ? g_ent_find(map, &c->target) : NULL);
+    memcpy((char *)o + RFO("Refactor", "CaptureData", "<ActorGuid>k__BackingField", 0x30), &c->actor_guid, 16);
+    memcpy((char *)o + RFO("Refactor", "CaptureData", "<TargetGuid>k__BackingField", 0x40), &c->target_guid, 16);
+    memcpy((char *)o + RFO("Refactor", "CaptureData", "<ItemGuid>k__BackingField", 0x50), &c->item_guid, 16);
+    ATF(o, "Refactor", "CaptureData", "<Accepted>k__BackingField", 0x60, uint8_t) = c->accepted ? 1 : 0;
+    ATF(o, "Refactor", "CaptureData", "_ended", 0x61, uint8_t) = c->ended ? 1 : 0;
+    return o;
+}
+static int g_hatch_get(ord_obj h, ord_hatch_data *out) {
+    if (!h) return -1;
+    memset(out, 0, sizeof *out);
+    Obj ow = ATF(h, "Refactor", "HatchData", "<Owner>k__BackingField", 0x10, Obj);
+    Obj eg = ATF(h, "Refactor", "HatchData", "<Egg>k__BackingField", 0x18, Obj);
+    out->has_owner = (uint8_t)g_ent_guid(ow, &out->owner);
+    out->has_egg = (uint8_t)g_ent_guid(eg, &out->egg);
+    return 0;
+}
+static ord_obj g_hatch_new(int map, const ord_hatch_data *h) {
+    if (!hatch_cls) hatch_cls = class_by_name("Refactor", "HatchData");
+    if (!hatch_cls) return NULL;
+    Obj o = hold(obj_alloc(hatch_cls));
+    if (!o) return NULL;
+    SETREF(o, (char *)o + RFO("Refactor", "HatchData", "<Owner>k__BackingField", 0x10), h->has_owner ? g_ent_find(map, &h->owner) : NULL);
+    SETREF(o, (char *)o + RFO("Refactor", "HatchData", "<Egg>k__BackingField", 0x18), h->has_egg ? g_ent_find(map, &h->egg) : NULL);
+    return o;
+}
+static size_t g_ev_size(const ord_evdef *d) {
+    if (d->id == 65) {   /* ResearchTaskGenerateRequested: 0x18 on build 25846389 (no Append / IgnoreLocksForCheat) */
+        if (rig_is_ref_build()) return 0x18;
+        static int has_append = -1;
+        if (has_append < 0) {
+            int o = rig_field_off_opt("Refactor.Main.Event", "ResearchTaskGenerateRequested", "Append");
+            if (o != -2) has_append = o >= 0;
+        }
+        return has_append == 0 ? 0x18 : 0;
+    }
+    return 0;
+}
 
 static const ord_env genv = { g_ent_guid, g_ent_find, g_str_get, g_str_new, g_ev_new, g_lguid_get, g_lguid_new,
-                              g_trade_get, g_trade_new, g_set_ref };
+                              g_trade_get, g_trade_new, g_set_ref, g_capture_get, g_capture_new,
+                              g_hatch_get, g_hatch_new, g_ev_size };
 
 /* ---------------------------------------------------------------- flags */
 static void recover(void) {   /* an exception may have unwound through a hook: drop stale flags */

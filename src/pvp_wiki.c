@@ -93,7 +93,7 @@ static int dec_build(rd *r, wk_build *b, errs *E) {
     if (b->offer > 2) b->offer = 0;
     if (b->roll > 2) b->roll = 1;
     int hasName = (fl >> 6) & 1, hasPort = (fl >> 7) & 1, hasMan = (fl >> 8) & 1, hasMB = (fl >> 9) & 1, hasPStk = (fl >> 10) & 1, hasSouls = (fl >> 11) & 1,
-        hasSI = (fl >> 12) & 1, hasSC = (fl >> 13) & 1, hasAcq = (fl >> 14) & 1, hasElix = (fl >> 16) & 1, hasCond = (fl >> 17) & 1;
+        hasSI = (fl >> 12) & 1, hasSC = (fl >> 13) & 1, hasAcq = (fl >> 14) & 1, hasElix = (fl >> 16) & 1, hasCond = (fl >> 17) & 1, hasBgSubs = (fl >> 18) & 1;
     read_list(r, E, &b->ninds, b->inds, WK_IND_N, "traits");
     drop_retired(b->inds, &b->ninds);
     read_list(r, E, &b->ntrees, b->trees, WK_TREE_N, "skill trees");
@@ -137,6 +137,11 @@ static int dec_build(rd *r, wk_build *b, errs *E) {
     if (hasAcq) read_list(r, E, &b->nacq, b->acq, WK_ACQ_N, "acquired traits");
     if (hasElix) { b->has_elix = 1; uint32_t n = ru(r); for (uint32_t k = 0; k < n; k++) { int u = (int)ru(r); if (k < 6) b->elix[k] = u; } }
     if (hasCond) { uint32_t n = ru(r); for (uint32_t k = 0; k < n; k++) { int ci = (int)ru(r); if (k < 8 && (int)k < WK_COND_N && ci > 0 && ci <= WK_COND_OPTS[k]) b->cond[k] = ci; } b->ncond = WK_COND_N < 8 ? WK_COND_N : 8; }
+    if (hasBgSubs) {
+        int tmp[WK_MAX_LIST], nt = 0;
+        read_list(r, E, &nt, tmp, WK_TREE_N, "natural sub-trees");
+        for (int k = 0; k < nt && b->nbgsubs < 8; k++) b->bgsubs[b->nbgsubs++] = tmp[k];
+    }
     return E->bad ? -1 : 0;
 }
 static int parse_blob(const uint8_t *by, size_t n, wk_build *out, int max, int *fpm, errs *E) {
@@ -228,6 +233,14 @@ char *wk_json(const wk_build *bs, int n) {
         if (x->nacq) slist(&b, "acqInds", x->acq, x->nacq, WK_ACQ);
         if (x->has_elix) { sp(&b, ",\"elix\":{"); int g2 = 0; for (int k = 0; k < 6; k++) if (x->elix[k] > 0) sp(&b, "%s\"%s\":%d", g2++ ? "," : "", WK_MAJ[k], x->elix[k]); sp(&b, "}"); }
         if (x->ncond) { sp(&b, ",\"cond\":["); int g2 = 0; for (int k = 0; k < x->ncond; k++) if (x->cond[k] > 0) sp(&b, "%s\"%s\"", g2++ ? "," : "", WK_COND[k][x->cond[k] - 1]); sp(&b, "]"); }
+        if (x->nbgsubs) {
+            sp(&b, ",\"bgsubs\":{"); int g2 = 0;
+            for (int k = 0; k < x->nbgsubs; k++) {
+                int sub = x->bgsubs[k], pm = sub >= 0 && sub < WK_TREE_N ? WK_TREE_PM[sub] : -1;
+                if (pm >= 0) sp(&b, "%s\"%s\":\"%s\"", g2++ ? "," : "", WK_TREE[pm], WK_TREE[sub]);
+            }
+            sp(&b, "}");
+        }
         sp(&b, "}");
     }
     sp(&b, "]");
@@ -353,6 +366,24 @@ int wk_from_json(const jv *j, wk_build *b, char *err, size_t errn) {
         for (int g = 0; g < WK_COND_N && g < 8; g++) for (int o = 0; o < WK_COND_OPTS[g] && !b->cond[g]; o++)
             for (size_t i = 0; i < cd->cnt; i++) if (key_ix(&WK_COND[g][o], 1, cd->v[i]) == 0) { b->cond[g] = o + 1; any = 1; break; }
         if (any) b->ncond = WK_COND_N < 8 ? WK_COND_N : 8;
+    }
+    jv *bs = jget(j, "bgsubs");
+    if (bs && bs->t == JN_OBJ && b->bg >= 0 && b->bg < WK_BG_N) {
+        for (int q = 0; q < 4 && b->nbgsubs < 8; q++) {
+            int m = WK_BG_MAINS[b->bg][q];
+            if (m < 0 || m >= WK_TREE_N) continue;
+            jv *sv = jget(bs, WK_TREE[m]);
+            if (!sv || sv->t != JN_STR || !sv->n) continue;
+            int sub = key_ix(WK_TREE, WK_TREE_N, sv);
+            if (sub < 0) { fail(&E, TR("%s %.*s is not in this game version"), TR("skill tree"), (int)sv->n, sv->s); return -1; }
+            if (WK_TREE_PM[sub] != m) continue;
+            int def = -1;
+            for (int r = 0; r < 4; r++) {
+                int d = WK_BG_SUB0[b->bg][r];
+                if (d >= 0 && d < WK_TREE_N && WK_TREE_PM[d] == m) { def = d; break; }
+            }
+            if (sub != def) b->bgsubs[b->nbgsubs++] = sub;
+        }
     }
     return E.bad ? -1 : 0;
 }

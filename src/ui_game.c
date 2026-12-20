@@ -45,7 +45,6 @@ static inline V2 u_rt_pos(Obj rt) { return (ui_is(rt, K_RT) ? F(0x5106E38, V2 (*
 static inline void u_rt_set_pos(Obj rt, float x, float y) { (ui_is(rt, K_RT) ? F(0x5106F2C, void (*)(float, float, Obj, void *))(x, y, rt, NULL) : (void)0); }
 static inline V2 u_rt_size(Obj rt) { return (ui_is(rt, K_RT) ? F(0x510701C, V2 (*)(Obj, void *))(rt, NULL) : (V2){0,0}); }
 static inline void u_rt_set_size(Obj rt, float x, float y) { (ui_is(rt, K_RT) ? F(0x5107110, void (*)(float, float, Obj, void *))(x, y, rt, NULL) : (void)0); }
-static inline Obj u_clipboard(void) { return F(0x518AEA0, Obj (*)(void *))(NULL); }   /* GUIUtility.systemCopyBuffer */
 /* TMP_Text.text: virtual slots 65 (get, vtable +0x548) / 66 (set, +0x558), as the game calls them */
 static Obj tmp_get(Obj t) {
     if (!ui_is(t, K_TMP)) return NULL;
@@ -210,11 +209,6 @@ static void reserved_name(const uint8_t g[16], char *out, size_t cap) {   /* "Re
     if (c) dsnet_owner_info(c, g, uid, nm);
     snprintf(out, cap, "%s", nm[0] ? nm : TR("an absent player"));
     dsi_utf8_fix_end(out);
-}
-static void owner_tag_for(const uint8_t g[16], int o, char *tag, size_t cap) {
-    ui_players p; players(&p);
-    if (o == UI_RESERVED) { char nm[64]; reserved_name(g, nm, sizeof nm); char aw[128]; snprintf(aw, sizeof aw, TR("%s, away"), nm); snprintf(tag, cap, " <color=#8a8088>[%s]</color>", aw); dsi_utf8_fix_end(tag); }
-    else ui_owner_tag(&p, o, tag, cap);
 }
 /* lan_v10 (owner 01:40): each viewer may choose other players' colours for their own screen (cog rows, mp_ui.json
    "colors", by stable uid). ui_player_color asks this first (ui_model.c ui_color_override). */
@@ -999,10 +993,6 @@ static double now_s(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &
 static int cur_floor(void) {
     Obj c = cdc(), dd = c && cur_map() > 0 ? AT(c, 0x40, Obj) : NULL;
     return dd ? AT(dd, 0x14, int32_t) : -1;
-}
-static const char *map_kind_now(int kind, char *out, size_t cap) {   /* "go down to floor 3" */
-    int f = cur_floor();                                     /* 0-based: the next floor shows as f + 2 ("floor 2" from 1F) */
-    return ui_map_kind_text_floor(kind, f >= 0 ? f + 2 : 0, out, cap);
 }
 static uint8_t map_order[UI_MAP_MAX_ORDER]; static size_t map_order_len;
 static void (*o_cn_confirm)(Obj, void *);
@@ -5848,6 +5838,7 @@ static void report_frame(void) {
    hides it 0.2 s after the last call. Test: ui_tip_hover {title} hovers the element with that title (no mouse). */
 static char tip_test[64], tip_shown_title[64];
 static int tip_done;
+static V3 tip_mouse;
 static int tip_on(Obj o) { return u_alive(o) && u_go_active_self(u_go(o)); }
 /* the Graphic to hit-test for an element: itself, or its first Graphic child (stock buttons such as the notice box's
    ClickMiddleSoundButton or the Esc menu's SubUI_SystemMenuButton are Selectables, not Graphics: runs 54-58 TYPE CHECK) */
@@ -5856,15 +5847,19 @@ static Obj tip_graphic(Obj o) {
     if (!t) { t = type_of("UnityEngine.UI", "Graphic"); if (!t) return NULL; ht = u_gc_new(t); }
     return F(0x50EDDF4, Obj (*)(Obj, Obj, bool, void *))(o, t, true, NULL);           /* GetComponentInChildren(Type, true) */
 }
-static void tip_at(Obj o, const char *title, const char *body) {
+static int tip_hit(Obj o) {
+    if (tip_done || !tip_on(o)) return 0;
+    if (tip_test[0]) return 1;                                   /* test mode matches by title inside tip_show */
+    Obj g = tip_graphic(o);
+    return g && ui_hit(g, tip_mouse.x, tip_mouse.y);
+}
+static void tip_show(Obj o, const char *title, const char *body) {
     if (tip_done || !tip_on(o)) return;
-    int hov;
-    if (tip_test[0]) hov = !strcmp(tip_test, title);
-    else { struct { float x, y, z; } m3 = F(0x51AD4DC, __typeof__(m3) (*)(void *))(NULL); Obj g = tip_graphic(o); hov = g && ui_hit(g, m3.x, m3.y); }
-    if (!hov) return;
+    if (tip_test[0] && strcmp(tip_test, title)) return;
     tip_done = 1; snprintf(tip_shown_title, sizeof tip_shown_title, "%s", title);
     game_tip_show_rect(title, body, u_tr(o));
 }
+#define TIP_AT(o, ttl, bdy) do { Obj _to = (o); if (tip_hit(_to)) tip_show(_to, (ttl), (bdy)); } while (0)
 static const char *conn_words(int lvl) {                     /* 3.7: no milliseconds (owner rule) */
     return lvl >= 3 ? TR("Good connection. In sync.") : lvl == 2 ? TR("Slow connection, or catching up with the game.")
          : lvl == 1 ? TR("Slow connection, or the game is loading or catching up.") : TR("Disconnected. The game waits, or the host keeps playing their units.");
@@ -5873,26 +5868,29 @@ static void tips_frame(void) {
     game_tip_frame();
     tip_done = 0; tip_shown_title[0] = 0;
     if (!on() || !game_tip_ready()) return;
-    ui_players p; players(&p); char nm[40], t[160], b[1024];
+    if (!tip_test[0]) tip_mouse = F(0x51AD4DC, V3 (*)(void *))(NULL);   /* Input.mousePosition once per frame */
+    ui_players p; int p_ok = 0; char nm[40], t[160], b[1024];
+#define NEED_P() do { if (!p_ok) { players(&p); p_ok = 1; } } while (0)
     /* 3.9 lend menu (on top of the panel) */
-    for (int i = 0; i < lmenu_n && i < LM_ROWS; i++) {
+    for (int i = 0; i < lmenu_n && i < LM_ROWS && !tip_done; i++) {
         Obj r = u_gc_get(h_lrow[i]);
+        if (!tip_hit(r)) continue;
         if (lrow_act[i] >= LA_FOLLOW) {                     /* lan_v10 player menu */
-            ui_player_label(&p, lrow_arg[i], nm);
+            NEED_P(); ui_player_label(&p, lrow_arg[i], nm);
             if (lrow_act[i] == LA_FOLLOW) { snprintf(t, sizeof t, TR("Follow %s's View"), nm); snprintf(b, sizeof b, TR("Your camera follows what %s looks at. Move your camera to stop."), nm); }
             else if (lrow_act[i] == LA_UNFOLLOW) { snprintf(t, sizeof t, "%s", TR("Stop Following")); snprintf(b, sizeof b, "%s", TR("Your camera stays where it is. Moving the camera also stops following.")); }
             else if (lrow_act[i] == LA_MUTE) { snprintf(t, sizeof t, TR("Mute %s's Pings"), nm); snprintf(b, sizeof b, TR("Hide %s's pings and their sound on your screen. %s is not told."), nm, nm); }
             else { snprintf(t, sizeof t, TR("Show %s's Pings"), nm); snprintf(b, sizeof b, TR("Show %s's pings on your screen again."), nm); }
-            tip_at(r, t, b);
+            tip_show(r, t, b);
         }
-        else if (lrow_act[i] == LA_LEND) { ui_player_label(&p, lrow_arg[i], nm); snprintf(t, sizeof t, TR("Lend Control to %s"), nm);
-                                      snprintf(b, sizeof b, TR("%s orders this unit until you take it back. It stays your unit."), nm); tip_at(r, t, b); }
-        else if (lrow_act[i] == LA_TAKE) tip_at(r, TR("Take Back Control"), TR("You order this unit again."));
-        else if (lrow_act[i] == LA_GIVE) tip_at(r, TR("Give Back"), TR("Returns control of this unit to its owner."));
-        else if (lrow_act[i] == LA_RELEASE) tip_at(r, TR("Release"), TR("Frees this unit: nobody controls it, and any player can take it."));
+        else if (lrow_act[i] == LA_LEND) { NEED_P(); ui_player_label(&p, lrow_arg[i], nm); snprintf(t, sizeof t, TR("Lend Control to %s"), nm);
+                                      snprintf(b, sizeof b, TR("%s orders this unit until you take it back. It stays your unit."), nm); tip_show(r, t, b); }
+        else if (lrow_act[i] == LA_TAKE) tip_show(r, TR("Take Back Control"), TR("You order this unit again."));
+        else if (lrow_act[i] == LA_GIVE) tip_show(r, TR("Give Back"), TR("Returns control of this unit to its owner."));
+        else if (lrow_act[i] == LA_RELEASE) tip_show(r, TR("Release"), TR("Frees this unit: nobody controls it, and any player can take it."));
     }
     /* 3.6 panel: cog rows first (they sit inside the panel frame) */
-    if (pl_pop) {
+    if (pl_pop && !tip_done) {
         static const struct { int id; const char *t, *b; } rows[] = {
             { PL_SEE, TR_NOOP("Other Units See-through"), TR_NOOP("Makes the units you do not control see-through, so your own units stand out. Off shows them normally. Only on your screen.") },
             { PL_OUTL, TR_NOOP("Unit Outline"), TR_NOOP("Draws an outline around units. Your units: in the game's gold. Friends' units: in each friend's colour. Both, or Off. Only on your screen.") },
@@ -5912,112 +5910,160 @@ static void tips_frame(void) {
             { PL_UNITS, TR_NOOP("Units per Player"), TR_NOOP("The most units each player can control (1, 2, 3, 4 or 6). Changes apply to everyone at once.") },
             { PL_ADMIN, TR_NOOP("Admin Mode"), TR_NOOP("On: you can order every unit and release the units of absent players.") },
             { PL_SPECT, TR_NOOP("Spectators"), TR_NOOP("On: anyone you invite can join to watch (at most 8). They see everything, can chat and ping, own no units, and cannot pause or vote. Off: nobody can watch; turning it off removes the spectators (you are asked first).") } };
-        for (size_t k = 0; k < sizeof rows / sizeof rows[0]; k++) tip_at(u_gc_get(h_pl[rows[k].id]), TR(rows[k].t), TR(rows[k].b));
-        int lb[PL_SETMAX], vl[PL_SETMAX], ag[PL_SETMAX], ns = set_rows(lb, vl, ag);
-        for (int k = 0; k < ns; k++) if (ag[k] >= 0) {
-            ui_player_label(&p, ag[k], nm); snprintf(t, sizeof t, TR("%s's Colour"), nm);
-            snprintf(b, sizeof b, TR("The colour %s has on your screen: name, pings, view corners, outline. Auto: the colour the game gave. Only you see your choice."), nm);
-            tip_at(u_gc_get(h_pl[lb[k]]), t, b); tip_at(u_gc_get(h_pl[vl[k]]), t, b);
+        for (size_t k = 0; k < sizeof rows / sizeof rows[0] && !tip_done; k++) TIP_AT(u_gc_get(h_pl[rows[k].id]), TR(rows[k].t), TR(rows[k].b));
+        if (!tip_done) {
+            int lb[PL_SETMAX], vl[PL_SETMAX], ag[PL_SETMAX], ns = set_rows(lb, vl, ag);
+            for (int k = 0; k < ns && !tip_done; k++) if (ag[k] >= 0) {
+                Obj o1 = u_gc_get(h_pl[lb[k]]), o2 = u_gc_get(h_pl[vl[k]]);
+                Obj hit = tip_hit(o1) ? o1 : tip_hit(o2) ? o2 : NULL;
+                if (!hit) continue;
+                NEED_P(); ui_player_label(&p, ag[k], nm); snprintf(t, sizeof t, TR("%s's Colour"), nm);
+                snprintf(b, sizeof b, TR("The colour %s has on your screen: name, pings, view corners, outline. Auto: the colour the game gave. Only you see your choice."), nm);
+                tip_show(hit, t, b);
+            }
         }
     }
     /* lan_v10: a friend's row in the panel */
-    if (uiset.list_open && !pl_pop)
-        for (int r = 0; r < PL_MAXROWS; r++) if (row_player[r] >= 0 && row_player[r] != me()) {
-            ui_player_label(&p, row_player[r], nm);
+    if (uiset.list_open && !pl_pop && !tip_done)
+        for (int r = 0; r < PL_MAXROWS && !tip_done; r++) if (row_player[r] >= 0 && row_player[r] != me()) {
+            Obj rb = u_gc_get(h_rowbg[r]);
+            if (!tip_hit(rb)) continue;
+            NEED_P(); ui_player_label(&p, row_player[r], nm);
             if (row_watch[r]) snprintf(b, sizeof b, TR("%s is watching: a spectator sees everything and can chat and ping, but owns no units and cannot pause or vote."), nm);
             else snprintf(b, sizeof b, TR("Click to look where %s looks. Right-click for more: Follow %s's view, Mute %s's pings."), nm, nm, nm);
-            tip_at(u_gc_get(h_rowbg[r]), nm, b);
+            tip_show(rb, nm, b);
         }
     /* lan_v10 markers: pings (on the map / at the edge), friends' views */
     for (int i = 0; i < UI_PING_MAX && !tip_done; i++) {
         ui_ping *q = &pings.p[i]; if (!q->used) continue;
+        Obj pr = ping_on_screen[i] ? u_gc_get(h_pring[i]) : NULL, pp = ping_on_screen[i] ? u_gc_get(h_ppin[i]) : NULL;
+        Obj pa = ping_arrow_on[i] ? u_gc_get(h_parrow[i]) : NULL;
+        Obj ph = tip_hit(pr) ? pr : tip_hit(pp) ? pp : NULL;
+        int ha = !ph && tip_hit(pa);
+        if (!ph && !ha) continue;
         if (q->owner == me()) { snprintf(t, sizeof t, "%s", TR("Your Ping")); snprintf(b, sizeof b, "%s", TR("Press B over it to remove it. It goes away when a unit reaches it.")); }
-        else { ui_player_label(&p, q->owner, nm); snprintf(t, sizeof t, TR("%s's Ping"), nm); snprintf(b, sizeof b, TR("%s marked this spot. It goes away when a unit reaches it, or when a player presses B over it."), nm); }
-        if (ping_on_screen[i]) { tip_at(u_gc_get(h_pring[i]), t, b); tip_at(u_gc_get(h_ppin[i]), t, b); }
-        if (ping_arrow_on[i]) tip_at(u_gc_get(h_parrow[i]), t, TR("Click to move your camera there."));
+        else { NEED_P(); ui_player_label(&p, q->owner, nm); snprintf(t, sizeof t, TR("%s's Ping"), nm); snprintf(b, sizeof b, TR("%s marked this spot. It goes away when a unit reaches it, or when a player presses B over it."), nm); }
+        if (ph) tip_show(ph, t, b);
+        if (!tip_done && tip_hit(pa)) tip_show(pa, t, TR("Click to move your camera there."));
     }
     for (int i = 0; i < UI_MAX_PLAYERS && !tip_done; i++) {
         if (!vr_shown[i] && !vedge_shown[i]) continue;
-        ui_player_label(&p, i, nm); snprintf(t, sizeof t, TR("%s's View"), nm);
-        snprintf(b, sizeof b, TR("This is what %s sees now."), nm); if (vr_shown[i]) tip_at(u_gc_get(h_vname[i]), t, b);
-        snprintf(b, sizeof b, TR("%s looks at another part of the map. Click to look there."), nm); if (vedge_shown[i]) tip_at(u_gc_get(h_vedge[i]), t, b);
+        Obj vn = vr_shown[i] ? u_gc_get(h_vname[i]) : NULL, ve = vedge_shown[i] ? u_gc_get(h_vedge[i]) : NULL;
+        int hn = tip_hit(vn), he = !hn && tip_hit(ve);
+        if (!hn && !he) continue;
+        NEED_P(); ui_player_label(&p, i, nm); snprintf(t, sizeof t, TR("%s's View"), nm);
+        if (hn) { snprintf(b, sizeof b, TR("This is what %s sees now."), nm); tip_show(vn, t, b); }
+        if (!tip_done && tip_hit(ve)) { snprintf(b, sizeof b, TR("%s looks at another part of the map. Click to look there."), nm); tip_show(ve, t, b); }
     }
     if (sees_shown && !tip_done) {                           /* viewui: "Ben sees this too" */
-        size_t n = 0; int cnt = 0; b[0] = 0;
-        for (int i = 0; i < UI_MAX_PLAYERS; i++) cnt += sees_shown >> i & 1u;
-        for (int i = 0, k = 0; i < UI_MAX_PLAYERS && n < sizeof b; i++) if (sees_shown >> i & 1u) {
-            n += (size_t)snprintf(b + n, sizeof b - n, "%s%s", k == 0 ? "" : k == cnt - 1 ? TR(" and ") : TR(", "), ui_player_label(&p, i, nm)); k++; }
-        if (n < sizeof b) snprintf(b + n, sizeof b - n, " %s", TRN("looks at the same part of the map as you.", "look at the same part of the map as you.", cnt));
-        tip_at(u_gc_get(h_sees_bg), TR("Same View"), b);
-    }
-    for (int r = 0; r < PL_MAXROWS; r++) if (row_player[r] >= 0 && tip_on(u_gc_get(h_bars[r][0])))
-        for (int k = 0; k < 3; k++) tip_at(u_gc_get(h_bars[r][k]), ui_player_label(&p, row_player[r], nm), conn_words(row_lvl[r]));
-    if (tip_on(u_gc_get(h_bars[PL_MAXROWS][0]))) {           /* header bars (collapsed): every other player, worst first */
-        size_t n = 0; b[0] = 0;
-        for (int lv = -2; lv <= 3; lv++) for (int r = 0; r < PL_MAXROWS; r++) if (row_lvl[r] == lv && (row_player[r] != me() || lv == -2) && (row_player[r] >= 0 || lv == -2)) {
-            char who[40]; snprintf(who, sizeof who, "%s", TR("a player")); if (row_player[r] >= 0) ui_player_label(&p, row_player[r], who);
-            n += (size_t)snprintf(b + n, n < sizeof b ? sizeof b - n : 0, "%s%s: %s", n ? "\n" : "", who, conn_words(lv));
+        Obj sb = u_gc_get(h_sees_bg);
+        if (tip_hit(sb)) {
+            NEED_P(); size_t n = 0; int cnt = 0; b[0] = 0;
+            for (int i = 0; i < UI_MAX_PLAYERS; i++) cnt += sees_shown >> i & 1u;
+            for (int i = 0, k = 0; i < UI_MAX_PLAYERS && n < sizeof b; i++) if (sees_shown >> i & 1u) {
+                n += (size_t)snprintf(b + n, sizeof b - n, "%s%s", k == 0 ? "" : k == cnt - 1 ? TR(" and ") : TR(", "), ui_player_label(&p, i, nm)); k++; }
+            if (n < sizeof b) snprintf(b + n, sizeof b - n, " %s", TRN("looks at the same part of the map as you.", "look at the same part of the map as you.", cnt));
+            tip_show(sb, TR("Same View"), b);
         }
-        for (int k = 0; k < 3; k++) tip_at(u_gc_get(h_bars[PL_MAXROWS][k]), TR("Connections"), b);
     }
-    tip_at(u_gc_get(h_gear), TR("Settings"), TR("Your own display settings for multiplayer. The host also sets Units per Player and Admin Mode here."));
-    tip_at(u_gc_get(h_tog), TR("Show / Hide"), TR("Shows or hides the player list. The header stays."));
-    tip_at(u_gc_get(h_pl[PL_HDR]), TR("Players"), TR("Everyone in this world and their connection. Right-click and drag to move this panel."));
-    tip_at(u_gc_get(h_hdrbg), TR("Players"), TR("Everyone in this world and their connection. Right-click and drag to move this panel."));
-    tip_at(u_gc_get(h_pl[PL_NOTE]), TR("Temporary Control"), TR("A player disconnected and you chose Keep Playing. You order their units until they come back; they stay theirs."));
+    for (int r = 0; r < PL_MAXROWS && !tip_done; r++) if (row_player[r] >= 0 && tip_on(u_gc_get(h_bars[r][0]))) {
+        Obj hb = NULL;
+        for (int k = 0; k < 3 && !hb; k++) { Obj o = u_gc_get(h_bars[r][k]); if (tip_hit(o)) hb = o; }
+        if (hb) { NEED_P(); tip_show(hb, ui_player_label(&p, row_player[r], nm), conn_words(row_lvl[r])); }
+    }
+    if (!tip_done && tip_on(u_gc_get(h_bars[PL_MAXROWS][0]))) {   /* header bars (collapsed): every other player, worst first */
+        Obj hb = NULL;
+        for (int k = 0; k < 3 && !hb; k++) { Obj o = u_gc_get(h_bars[PL_MAXROWS][k]); if (tip_hit(o)) hb = o; }
+        if (hb) {
+            NEED_P(); size_t n = 0; b[0] = 0;
+            for (int lv = -2; lv <= 3; lv++) for (int r = 0; r < PL_MAXROWS; r++) if (row_lvl[r] == lv && (row_player[r] != me() || lv == -2) && (row_player[r] >= 0 || lv == -2)) {
+                char who[40]; snprintf(who, sizeof who, "%s", TR("a player")); if (row_player[r] >= 0) ui_player_label(&p, row_player[r], who);
+                n += (size_t)snprintf(b + n, n < sizeof b ? sizeof b - n : 0, "%s%s: %s", n ? "\n" : "", who, conn_words(lv));
+            }
+            tip_show(hb, TR("Connections"), b);
+        }
+    }
+    TIP_AT(u_gc_get(h_gear), TR("Settings"), TR("Your own display settings for multiplayer. The host also sets Units per Player and Admin Mode here."));
+    TIP_AT(u_gc_get(h_tog), TR("Show / Hide"), TR("Shows or hides the player list. The header stays."));
+    TIP_AT(u_gc_get(h_pl[PL_HDR]), TR("Players"), TR("Everyone in this world and their connection. Right-click and drag to move this panel."));
+    TIP_AT(u_gc_get(h_hdrbg), TR("Players"), TR("Everyone in this world and their connection. Right-click and drag to move this panel."));
+    TIP_AT(u_gc_get(h_pl[PL_NOTE]), TR("Temporary Control"), TR("A player disconnected and you chose Keep Playing. You order their units until they come back; they stay theirs."));
     /* 3.9 skill bar of a unit that is not mine */
-    if (qs_foreign) { char who[256] = ""; Obj v = u_gc_get(h_quick); qs_selected_foreign(v, who, sizeof who);
-        if (spect()) tip_at(u_gc_get(h_qs_line), TR("Spectator"), TR("You are watching. You can look at every unit's details, but spectators give no orders."));
-        else { snprintf(b, sizeof b, TR("%s. You can look at its details, but only its controller gives it orders. Ask them to lend it to you."), who);
-               tip_at(u_gc_get(h_qs_line), TR("Not Your Unit"), b); } }
+    if (qs_foreign && !tip_done) {
+        Obj ql = u_gc_get(h_qs_line);
+        if (tip_hit(ql)) {
+            if (spect()) tip_show(ql, TR("Spectator"), TR("You are watching. You can look at every unit's details, but spectators give no orders."));
+            else { char who[256] = ""; Obj v = u_gc_get(h_quick); qs_selected_foreign(v, who, sizeof who);
+                   snprintf(b, sizeof b, TR("%s. You can look at its details, but only its controller gives it orders. Ask them to lend it to you."), who);
+                   tip_show(ql, TR("Not Your Unit"), b); }
+        }
+    }
     /* 3.10 viewer box */
-    if (viewer_on) {
-        ui_player_label(&p, viewer_leader, nm);
-        if (spect()) tip_at(u_gc_get(h_vtitle), TR("Spectator"), TR("You see everything and can chat (Enter) and ping (B or the middle mouse button). You own no units and cannot pause or vote."));
-        else { snprintf(b, sizeof b, TR("You have no units on this run. You can watch and chat; %s gives the orders."), nm); tip_at(u_gc_get(h_vtitle), TR("Watching"), b); }
-        snprintf(b, sizeof b, TR("Your camera follows what %s looks at."), nm); tip_at(u_gc_get(h_vbtn_b[0]), TR("Follow Camera"), b);
-        tip_at(u_gc_get(h_vbtn_b[1]), TR("Free Camera"), TR("Move your camera yourself."));
-        if (spect()) tip_at(u_gc_get(h_vbtn_b[2]), TR("Next Player"), TR("Pick the next player to follow."));
-        else { snprintf(b, sizeof b, TR("Sends %s a request to lend you one of their units on this run."), nm); tip_at(u_gc_get(h_vbtn_b[2]), TR("Ask for a Unit"), b); }
+    if (viewer_on && !tip_done) {
+        Obj vt = u_gc_get(h_vtitle), vb0 = u_gc_get(h_vbtn_b[0]), vb1 = u_gc_get(h_vbtn_b[1]), vb2 = u_gc_get(h_vbtn_b[2]);
+        if (tip_hit(vt)) {
+            if (spect()) tip_show(vt, TR("Spectator"), TR("You see everything and can chat (Enter) and ping (B or the middle mouse button). You own no units and cannot pause or vote."));
+            else { NEED_P(); ui_player_label(&p, viewer_leader, nm); snprintf(b, sizeof b, TR("You have no units on this run. You can watch and chat; %s gives the orders."), nm); tip_show(vt, TR("Watching"), b); }
+        }
+        if (!tip_done && tip_hit(vb0)) { NEED_P(); ui_player_label(&p, viewer_leader, nm); snprintf(b, sizeof b, TR("Your camera follows what %s looks at."), nm); tip_show(vb0, TR("Follow Camera"), b); }
+        if (!tip_done && tip_hit(vb1)) tip_show(vb1, TR("Free Camera"), TR("Move your camera yourself."));
+        if (!tip_done && tip_hit(vb2)) {
+            if (spect()) tip_show(vb2, TR("Next Player"), TR("Pick the next player to follow."));
+            else { NEED_P(); ui_player_label(&p, viewer_leader, nm); snprintf(b, sizeof b, TR("Sends %s a request to lend you one of their units on this run."), nm); tip_show(vb2, TR("Ask for a Unit"), b); }
+        }
     }
-    if (spect()) { Obj ck = u_gc_get(h_clock); if (u_alive(ck)) tip_at(AT(ck, 0x40, Obj), TR("Spectator"), TR("Spectators cannot pause or change speed.")); }
+    if (spect() && !tip_done) { Obj ck = u_gc_get(h_clock); if (u_alive(ck)) TIP_AT(AT(ck, 0x40, Obj), TR("Spectator"), TR("Spectators cannot pause or change speed.")); }
     /* 3.12 votes and boxes */
-    tip_at(u_gc_get(h_strip_bg), TR("Map Vote"), TR("Your proposal waits for the other players."));
-    Obj nv = u_gc_get(h_notice);
-    if (u_alive(nv) && prompt_id) {
-        tip_at(AT(nv, 0x30, Obj), TR("Change Map"), TR("A player wants to go down a floor (or return to the settlement). Everyone goes together, so every player votes; the host breaks a tie. With no answer in 60 seconds, the vote is cancelled."));
-    } else if (u_alive(nv) && left_prompt) {
-        snprintf(t, sizeof t, TR("Wait for %s"), left_name);
-        snprintf(b, sizeof b, TR("The game stays paused until %s comes back. %s's units stay %s's."), left_name, left_name, left_name);
-        tip_at(AT(nv, 0x38, Obj), t, b);
-        snprintf(b, sizeof b, TR("The game goes on. You order %s's units until %s comes back."), left_name, left_name);
-        tip_at(AT(nv, 0x48, Obj), TR("Keep Playing"), b);
+    TIP_AT(u_gc_get(h_strip_bg), TR("Map Vote"), TR("Your proposal waits for the other players."));
+    if (!tip_done) {
+        Obj nv = u_gc_get(h_notice);
+        if (u_alive(nv) && prompt_id) {
+            TIP_AT(AT(nv, 0x30, Obj), TR("Change Map"), TR("A player wants to go down a floor (or return to the settlement). Everyone goes together, so every player votes; the host breaks a tie. With no answer in 60 seconds, the vote is cancelled."));
+        } else if (u_alive(nv) && left_prompt) {
+            Obj n1 = AT(nv, 0x38, Obj), n2 = AT(nv, 0x48, Obj);
+            if (tip_hit(n1)) {
+                snprintf(t, sizeof t, TR("Wait for %s"), left_name);
+                snprintf(b, sizeof b, TR("The game stays paused until %s comes back. %s's units stay %s's."), left_name, left_name, left_name);
+                tip_show(n1, t, b);
+            }
+            if (!tip_done && tip_hit(n2)) {
+                snprintf(b, sizeof b, TR("The game goes on. You order %s's units until %s comes back."), left_name, left_name);
+                tip_show(n2, TR("Keep Playing"), b);
+            }
+        }
     }
-    if (status_agree)
-        tip_at(u_gc_get(h_pl[PL_STATUS]), TR("Speed Request"), TR("Fast speed needs every player. Press >> to agree."));
-    { Obj ev = u_gc_get(h_ev_view);
+    if (status_agree && !tip_done)
+        TIP_AT(u_gc_get(h_pl[PL_STATUS]), TR("Speed Request"), TR("Fast speed needs every player. Press >> to agree."));
+    if (!tip_done) { Obj ev = u_gc_get(h_ev_view);
       if (ev_node && u_alive(ev) && popup_active(pop_type(22)))
-          tip_at(AT(ev, 0x40, Obj), TR("Event Choice"), TR("Who answers this event, from the host's Event Choices rule. In a vote, the host breaks a tie.")); }
-    if (result_open && result_chooser != me()) {
-        ui_player_label(&p, result_chooser, nm);
-        snprintf(b, sizeof b, TR("The player whose unit used the portal chooses who returns. Everyone else watches; when %s confirms, everyone returns together."), nm);
-        tip_at(u_gc_get(h_result_pill), game_text("TEXTKEY_DungeonResultUI_Portal", TR_NOOP("Portal")), b);
+          TIP_AT(AT(ev, 0x40, Obj), TR("Event Choice"), TR("Who answers this event, from the host's Event Choices rule. In a vote, the host breaks a tie.")); }
+    if (result_open && result_chooser != me() && !tip_done) {
+        Obj rp = u_gc_get(h_result_pill);
+        if (tip_hit(rp)) {
+            NEED_P(); ui_player_label(&p, result_chooser, nm);
+            snprintf(b, sizeof b, TR("The player whose unit used the portal chooses who returns. Everyone else watches; when %s confirms, everyone returns together."), nm);
+            tip_show(rp, game_text("TEXTKEY_DungeonResultUI_Portal", TR_NOOP("Portal")), b);
+        }
     }
     /* 3.14 Esc menu Save (guest, or the hub: greyed) */
-    if (fe_world_hub_any()) { Obj v = u_gc_get(h_sysmenu); Obj sb = u_alive(v) ? AT(v, 0x50, Obj) : NULL;
-        tip_at(sb, game_text("TEXTKEY_SystemMenu_SaveCampaign", TR_NOOP("Save Campaign")), TR("The hub is never saved: a new one is made for each session. Your units' results go home to your own saves.")); }
-    else if (me() != 0) { Obj v = u_gc_get(h_sysmenu); Obj sb = u_alive(v) ? AT(v, 0x50, Obj) : NULL;
-        tip_at(sb, game_text("TEXTKEY_SystemMenu_SaveCampaign", TR_NOOP("Save Campaign")), TR("Only the host saves this world. It is saved on the host's computer.")); }
+    if (!tip_done && fe_world_hub_any()) { Obj v = u_gc_get(h_sysmenu); Obj sb = u_alive(v) ? AT(v, 0x50, Obj) : NULL;
+        TIP_AT(sb, game_text("TEXTKEY_SystemMenu_SaveCampaign", TR_NOOP("Save Campaign")), TR("The hub is never saved: a new one is made for each session. Your units' results go home to your own saves.")); }
+    else if (!tip_done && me() != 0) { Obj v = u_gc_get(h_sysmenu); Obj sb = u_alive(v) ? AT(v, 0x50, Obj) : NULL;
+        TIP_AT(sb, game_text("TEXTKEY_SystemMenu_SaveCampaign", TR_NOOP("Save Campaign")), TR("Only the host saves this world. It is saved on the host's computer.")); }
     /* 3.15 portrait chips, recruitment line */
     for (int i = 0; i < MAX_SC && !tip_done; i++) {
-        Obj tx = u_gc_get(h_chip_tx[i]), u = u_gc_get(sc[i].unit);
-        if (!tip_on(tx) || !is_unit(u)) continue;
+        Obj tx = u_gc_get(h_chip_tx[i]);
+        if (!tip_hit(tx)) continue;
+        Obj u = u_gc_get(sc[i].unit);
+        if (!is_unit(u)) continue;
         int o = owner_of(u), e = eff_of(u);
-        if (o == UI_UNCLAIMED) tip_at(tx, TR("Free Unit"), TR("Nobody controls this unit. Take it in the Teams window."));
-        else { int who = e >= 0 ? e : o; char ttl[40]; snprintf(ttl, sizeof ttl, "%s", TR("Away")); if (who >= 0) ui_player_label(&p, who, ttl);
-               tip_at(tx, ttl, TR("This player controls the unit. Grey: the player is away.")); }
+        if (o == UI_UNCLAIMED) tip_show(tx, TR("Free Unit"), TR("Nobody controls this unit. Take it in the Teams window."));
+        else { int who = e >= 0 ? e : o; char ttl[40]; snprintf(ttl, sizeof ttl, "%s", TR("Away")); if (who >= 0) { NEED_P(); ui_player_label(&p, who, ttl); }
+               tip_show(tx, ttl, TR("This player controls the unit. Grey: the player is away.")); }
     }
-    tip_at(u_gc_get(h_recruit_line), TR("Recruiting"), TR("Units you recruit are yours. The clan limit and Units per Player both apply (host's Population rule)."));
+    TIP_AT(u_gc_get(h_recruit_line), TR("Recruiting"), TR("Units you recruit are yours. The clan limit and Units per Player both apply (host's Population rule)."));
+#undef NEED_P
+#undef TIP_AT
 }
 /* debug (item 1): our header's corner in screen px through the canvas camera (the calls ui_tip.c scr_rect makes), and the canvas facts */
 static char *ui_tip_where_cmd(void) {

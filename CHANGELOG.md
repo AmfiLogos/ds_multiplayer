@@ -4,6 +4,12 @@ What changed in each version, newest first. Downloads: the GitHub releases of th
 
 ## Multiplayer (multiplayer)
 
+### 0.1.35 (2026-12-20)
+
+- Update 4 orders: added lockstep capture and replay for Capture, Hatch, Livestock Grow, and Livestock Release orders, and gated `ResearchTaskGenerateRequested` (`Append` / `IgnoreLocksForCheat`) across game builds `25846389` and `27498443`.
+- Update 4 Foreign Expedition and shared unit tables: fixed level-up offering multiplier (`WU_OFFER` `1.0x` for player prayers instead of the dead `1.2x` table value), scrubbed Update 4 Capture, AmmoConsumed, and Combat Log save data, supported Black Carapace gear and two-handed Spears in unit appearance, and added Update 4 natural sub-tree selection (`bgsubs`, share-link bit 18) across Bring Units, PvP, Compact Plus cards, and save import (synced with Units Laboratory).
+- Backend cleanup: gated multiplayer tooltip lookups on active hover, cached `DSRIG_MINIMAL` lookup at startup, removed unused static helpers, and added parallel incremental object caching to `src/build.sh`.
+
 ### 0.1.34 (2026-12-19)
 
 - Mac: added full support for Update 4 main branch build 27498443 (0.4.41) in the same library alongside 0.4.38 (build 27316807)

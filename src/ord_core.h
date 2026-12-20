@@ -39,7 +39,7 @@ int      or_str(ord_rbuf *r, char *out, size_t cap); /* -1 null, else length; er
 
 /* ---------------------------------------------------------------- Tier A event table */
 enum { ORD_F_I32 = 1, ORD_F_U8, ORD_F_GUID, ORD_F_NGUID, ORD_F_NI32, ORD_F_NU8, ORD_F_STR, ORD_F_ENT,
-       ORD_F_LGUID, ORD_F_TRADE, ORD_F_V2I };
+       ORD_F_LGUID, ORD_F_TRADE, ORD_F_V2I, ORD_F_CAPTURE, ORD_F_HATCH };
 #define ORD_EF_RAYCAST 1u   /* DropItemRequested: carries the GetRayCastPlayerEntities result */
 #define ORD_EF_TRADE   2u   /* TradeCommitRequested: SessionId is rewritten to the local session on replay */
 #define ORD_EF_BLOCK   4u   /* never sent: dropped in multiplayer (cheat console, quick-load, ...) */
@@ -63,6 +63,15 @@ const ord_evdef *ord_event_by_name(const char *name);
 typedef struct { ord_guid slot; int32_t dest; ord_guid owner; int32_t amount; } ord_delivery;
 typedef struct { int32_t map; ord_guid session; int n; ord_delivery d[ORD_MAX_DELIV]; } ord_trade;
 
+/* ---------------------------------------------------------------- Update 4 capture / hatch payloads */
+typedef struct {
+    int32_t source;
+    uint8_t has_actor, has_target; ord_guid actor, target;
+    ord_guid actor_guid, target_guid, item_guid;
+    uint8_t accepted, ended;
+} ord_cap_data;
+typedef struct { uint8_t has_owner, has_egg; ord_guid owner, egg; } ord_hatch_data;
+
 /* ---------------------------------------------------------------- game access (real: ord_game.c, fake: ord_test) */
 typedef struct ord_env {
     int     (*ent_guid)(ord_obj e, ord_guid *out);             /* 1 ok, 0 null / not an entity */
@@ -75,6 +84,11 @@ typedef struct ord_env {
     int     (*trade_get)(ord_obj req, ord_trade *out);         /* 0 ok */
     ord_obj (*trade_new)(const ord_trade *t);
     void    (*set_ref)(ord_obj obj, void *slot, ord_obj val);   /* managed pointer store (GC write barrier) */
+    int     (*capture_get)(ord_obj cap, ord_cap_data *out);    /* 0 ok */
+    ord_obj (*capture_new)(int map, const ord_cap_data *c);
+    int     (*hatch_get)(ord_obj h, ord_hatch_data *out);      /* 0 ok */
+    ord_obj (*hatch_new)(int map, const ord_hatch_data *h);
+    size_t  (*ev_size)(const ord_evdef *d);                    /* 0 = all table fields fit; else object size in bytes */
 } ord_env;
 
 /* ---------------------------------------------------------------- Interaction (Refactor.Control.Interaction, 0xD8 bytes)

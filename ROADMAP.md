@@ -2,7 +2,7 @@
 
 What we are working on, what comes next, and where you can help.
 
-Updated: 2026-12-19
+Updated: 2026-12-20
 
 Dungeon Settlers Modded is made of three repos. Each item below is listed once, in the repo that does the work:
 
@@ -26,6 +26,7 @@ Dungeon Settlers Modded is made of three repos. Each item below is listed once, 
 
 ## Done
 
+- **0.1.35 (2026-12-20, kit v0.1.40).** Update 4 ranching/capture lockstep orders, Update 4 `WU_OFFER` / `bgsubs` natural sub-tree / Black Carapace / Spear / Foreign Expedition scrub updates (synced with Units Laboratory), hover-gated tooltips, and incremental parallel builds.
 - **0.1.34 (2026-12-19, kit v0.1.37).** Mac multi-build support for Update 4 main branch (0.4.41, build 27498443) alongside 0.4.38 (build 27316807) and 0.4.29 (build 25846389), with dynamic `SFXEnum` lookup for map pings and updated `CheckGameOver` downed-unit detection.
 - **0.1.33 (2026-12-11, kit v0.1.34).** Mac dual-build support for Update 4 Beta (0.4.38, build 27316807) alongside 0.4.29 (build 25846389), with updated lockstep, order capture/replay, UI/tooltips, Foreign Expedition Hub maps, dynamic math redirection, and synced Bring Units/PvP tables.
 - **0.1.32 (2026-12-07, kit v0.1.33).** Synced shared code with Units Laboratory (clean quotes, accents and emoji in Bring Units and PvP), fixed connection memory leaks and chat truncation, and hardened Windows web requests and router discovery.
