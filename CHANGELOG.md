@@ -6,37 +6,31 @@ What changed in each version, newest first. Downloads: the GitHub releases of th
 
 ### 0.1.36 (2026-12-21)
 
-- Windows: added full support for Update 4 main branch build 27498443 (0.4.41) alongside 0.4.29 (build 25846389), including the Windows `27498443` address table (`rva/27498443_win.tsv`), generated Windows view/helper ranges (`det_ranges_win_27498443.tsv`), UCRT math and FMA3 cross-play determinism, split `QuitToTitleSceneRequested..ctor` and `HashHelpers_TypeInfo` slot mapping, and the `WaitUntilGameStabilizes` coroutine filter update.
-- Load Campaign (Mac & Windows): kept `DASText` fields (`_text`, `_fontStyle`, `_fontMaterial`, `_overrideEllipsis`, `_hasInitDefaults`) and `raycastTarget` in sync across deferred `DASText.Awake()` so pooled/hidden multiplayer world rows preserve their blue Multiplayer tag and clickable underlined "Remove Tag" link on Update 4, and switched `ui_game.c` `obj_text` to dynamic `DASText._text` field lookup.
+- Windows: now works on Dungeon Settlers Update 4 alongside the previous game version, including cross-play between Mac and Windows that stays in sync.
+- Load Campaign (Mac & Windows): fixed a bug on Update 4 where multiplayer worlds lost their blue Multiplayer tag and showed broken text on the Remove Tag link.
 
 ### 0.1.35 (2026-12-20)
 
-- Update 4 orders: added lockstep capture and replay for Capture, Hatch, Livestock Grow, and Livestock Release orders, and gated `ResearchTaskGenerateRequested` (`Append` / `IgnoreLocksForCheat`) across game builds `25846389` and `27498443`.
-- Update 4 Foreign Expedition and shared unit tables: fixed level-up offering multiplier (`WU_OFFER` `1.0x` for player prayers instead of the dead `1.2x` table value), scrubbed Update 4 Capture, AmmoConsumed, and Combat Log save data, supported Black Carapace gear and two-handed Spears in unit appearance, and added Update 4 natural sub-tree selection (`bgsubs`, share-link bit 18) across Bring Units, PvP, Compact Plus cards, and save import (synced with Units Laboratory).
-- Backend cleanup: gated multiplayer tooltip lookups on active hover, cached `DSRIG_MINIMAL` lookup at startup, removed unused static helpers, and added parallel incremental object caching to `src/build.sh`.
+- Update 4 ranching and capture: players can now Capture, Hatch, Grow, and Release livestock together in sync.
+- Bring Units and PvP: updated for Update 4 level-up growth rates, Black Carapace gear, two-handed Spears, and natural sub-tree choices, and kept Foreign Expedition worlds tidy when returning home.
+- Smoother performance when moving around the map without hovering over units.
 
 ### 0.1.34 (2026-12-19)
 
-- Mac: added full support for Update 4 main branch build 27498443 (0.4.41) in the same library alongside 0.4.38 (build 27316807)
-  and 0.4.29 (build 25846389), keeping players on different game builds cleanly separated.
-- Mac: updated map-ping audio to look up `SFXEnum.UI_Alert_Tutorial` dynamically by name across game builds, and updated
-  downed-unit detection in PvP and test queries for the inverted `CheckGameOver` predicate in 0.4.41.
+- Mac: now works on Update 4 on the main Steam branch alongside the previous game version and the beta, keeping players on different game versions cleanly separated.
+- Mac: fixed map-ping sound effects and downed-unit detection in PvP on Update 4.
 
 ### 0.1.33 (2026-12-11)
 
-- Mac: added full support for the Update 4 Beta game build (0.4.38, build 27316807) in the same build that keeps supporting
-  0.4.29 (build 25846389). Both builds run from one multiplayer library, and players on different game builds are kept
-  apart cleanly with a version mismatch message.
-- Mac: updated deterministic lockstep, order capture and replay, map transitions, host-only saves, tooltips, popups,
-  Foreign Expedition Hub maps (with all 36 researches unlocked), and cross-platform math redirection for Update 4 Beta.
-- Updated shared Bring Units and PvP unit/skill tables for Update 4 Beta (synced with Units Laboratory).
+- Mac: now works on Update 4 Beta alongside the previous game version, keeping players on different game versions cleanly separated with a clear message.
+- Mac: updated multiplayer sync, Foreign Expedition Hub maps (with all 36 researches unlocked), popups, and Bring Units / PvP unit tables for Update 4 Beta.
 
 ### 0.1.32 (2026-12-07)
 
-- Unit and team names with quotes, accents written as codes (like \u00ef) or emoji now show cleanly in Bring Units and PvP too (shared code synced with Units Laboratory).
-- Fixed memory leaks when closing a multiplayer connection and made network status messages safer across threads.
-- Long chat messages with accents or CJK text no longer turn blank if they hit the message length limit.
-- Windows: fixed web requests for hosts with non-ASCII names, and restricted local router discovery (UPnP) to private local-network addresses.
+- Unit and team names with quotes, accented letters, or emoji now show cleanly in Bring Units and PvP too.
+- Fixed gradual memory growth when leaving or closing a multiplayer session.
+- Long chat messages with accents or East Asian text no longer turn blank if they hit the message length limit.
+- Windows: fixed online connections when server names have accented letters, and kept automatic router setup limited to your local network.
 
 ### 0.1.31 (2026-11-02)
 

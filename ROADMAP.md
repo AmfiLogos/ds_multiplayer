@@ -26,11 +26,11 @@ Dungeon Settlers Modded is made of three repos. Each item below is listed once, 
 
 ## Done
 
-- **0.1.36 (2026-12-21, kit v0.1.42).** Full Windows Update 4 (`27498443` / `0.4.41`) support and Mac/Windows cross-play determinism (`rva/27498443_win.tsv`, `det_ranges_win_27498443.tsv`, UCRT math/FMA3, split `QuitToTitleSceneRequested`/`HashHelpers_TypeInfo`, `WaitUntilGameStabilizes`), plus Update 4 Load Campaign `DASText` fixes preserving blue Multiplayer tags and clickable Remove Tag links.
-- **0.1.35 (2026-12-20, kit v0.1.40).** Update 4 ranching/capture lockstep orders, Update 4 `WU_OFFER` / `bgsubs` natural sub-tree / Black Carapace / Spear / Foreign Expedition scrub updates (synced with Units Laboratory), hover-gated tooltips, and incremental parallel builds.
-- **0.1.34 (2026-12-19, kit v0.1.37).** Mac multi-build support for Update 4 main branch (0.4.41, build 27498443) alongside 0.4.38 (build 27316807) and 0.4.29 (build 25846389), with dynamic `SFXEnum` lookup for map pings and updated `CheckGameOver` downed-unit detection.
-- **0.1.33 (2026-12-11, kit v0.1.34).** Mac dual-build support for Update 4 Beta (0.4.38, build 27316807) alongside 0.4.29 (build 25846389), with updated lockstep, order capture/replay, UI/tooltips, Foreign Expedition Hub maps, dynamic math redirection, and synced Bring Units/PvP tables.
-- **0.1.32 (2026-12-07, kit v0.1.33).** Synced shared code with Units Laboratory (clean quotes, accents and emoji in Bring Units and PvP), fixed connection memory leaks and chat truncation, and hardened Windows web requests and router discovery.
+- **0.1.36 (2026-12-21, kit v0.1.42).** Full Windows Update 4 support and Mac/Windows cross-play, plus a fix for missing Multiplayer tags and broken Remove Tag text in Load Campaign on Update 4.
+- **0.1.35 (2026-12-20, kit v0.1.40).** Added Update 4 ranching and capture orders in multiplayer, updated Bring Units and PvP for Update 4 growth rates, Black Carapace gear, Spears, and natural sub-trees, and made map hover smoother.
+- **0.1.34 (2026-12-19, kit v0.1.37).** Added Mac support for Update 4 on the main Steam branch, with updated map-ping sounds and PvP downed-unit detection.
+- **0.1.33 (2026-12-11, kit v0.1.34).** Added Mac support for Update 4 Beta, including Foreign Expedition Hub maps and updated Bring Units / PvP unit tables.
+- **0.1.32 (2026-12-07, kit v0.1.33).** Showed quotes, accents, and emoji cleanly in Bring Units and PvP, fixed connection memory leaks and long chat messages, and improved Windows accented host names.
 - **0.1.31 (2026-11-02, kit v0.1.32).** Your friends' units stay theirs after you play the world alone: the host gets back the claims, lends and reserved units saved with the last session of that world.
 - **0.1.30 (2026-11-02, kit v0.1.31).** The chat's newest line keeps its height and text size when the chat opens and closes. Windows: the game's random rolls that do not use a world's seed start from a random seed again.
 - **0.1.29 (2026-11-02, kit v0.1.30).** The chat's "-" and "+" buttons stay under your mouse when you click them. A right-click drag on the chat or the Players panel moves only the window on top.
