@@ -44,8 +44,10 @@ try:
     check('stub dry run: game copy made, command printed', r.returncode == 0 and argv and os.path.exists(argv[0]), f'rc {r.returncode} {argv[:1]}')
     act = os.path.join(root, 'profiles/modded/data/Mods/active.json')
     a = json.load(open(act)) if os.path.exists(act) else {}
+    has_gcd = os.path.exists(os.path.join(root, 'loader', 'mods', 'gcd-cdr', 'mod.json'))
+    want_on = ['custom-modes', 'gcd-cdr', 'live-hp', 'multiplayer', 'sound-fix'] if has_gcd else ['custom-modes', 'live-hp', 'multiplayer']
     check('first start mod list = every shipped mod except the default-off ones (Hell, ZET-U, Multi-unit view)',
-          a.get('enabled') == ['custom-modes', 'gcd-cdr', 'live-hp', 'multiplayer', 'sound-fix'], a)   # sound-fix ships on (kit v0.1.23), live-hp default on (kit v0.1.28)
+          a.get('enabled') == want_on, a)   # gcd-cdr + sound-fix retired on Update 4 (27498443+); live-hp default on (kit v0.1.28)
     # start once, hidden: batchmode + DSRIG_BATCH, guard on windows / front
     e = {k: v for k, v in genv.items()}
     e.update(HOME=genv.get('CFFIXED_USER_HOME', os.path.join(OUT, 'home')), USER=os.environ.get('USER', ''), PATH='/usr/bin:/bin:/usr/sbin:/sbin',
@@ -75,7 +77,9 @@ try:
         check(f'mod zip: the loader runs that {ZID} (player copy, or the app copy when the zip is the same mod.json)',
               os.path.exists(os.path.join(root, 'loader', 'mods', ZID, '.player_mod')) or same, f'player copy {os.path.exists(os.path.join(root, "loader", "mods", ZID, ".player_mod"))}, same mod.json {same}')
         check(f'mod zip: dsload opened {ZID}', any(ZID in l and 'opened' in l for l in d.splitlines()), [l for l in d.splitlines() if ZID in l][:3])
-    check('dsload: multiplayer, custom-modes, gcd-cdr running; Hell off', all(f'{m}' in d for m in ('multiplayer', 'custom-modes', 'gcd-cdr')) and 'opened' in d, d[-300:])
+    want_run = ('multiplayer', 'custom-modes', 'gcd-cdr') if has_gcd else ('multiplayer', 'custom-modes', 'live-hp')
+    check(f'dsload: {", ".join(want_run)} running; Hell off',
+          all(f'{m}' in d for m in want_run) and 'opened' in d and 'hell-difficulty' not in a.get('enabled', []), d[-300:])
 except Exception as ex:
     check('test ran without an error', False, repr(ex))
 finally:

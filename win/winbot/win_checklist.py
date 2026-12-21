@@ -31,10 +31,12 @@ sys.path.insert(0, os.path.join(HERE, '..', '..', 'rig'))
 import ctl_token                                                     # noqa: E402  ../../rig/ctl_token.py: token first line
 
 MACSH = os.path.join(HERE, 'mac', 'mac.sh')
-MAC_CTL = os.path.expanduser('~/ds_winlane013/ds_modloader/loader/test_env/instances/W/ctl.sock')
+MAC_LOADER = os.environ.get('MAC_LOADER') or os.path.expanduser('~/ds_launcher/loader')
+MAC_COPY = os.environ.get('MAC_COPY', 'W')
+MAC_CTL = os.path.join(MAC_LOADER, 'test_env', 'instances', MAC_COPY, 'ctl.sock')
 SAVES = os.path.expanduser('~/dungeonsettlersdb/site/assets/saves')
 ZETU = 'zetu-suite'
-BASE_MODS = ['custom-modes', 'gcd-cdr', 'hell-difficulty', 'multiplayer']
+BASE_MODS = ['custom-modes', 'live-hp', 'multiplayer']               # Update 4 (27498443): matches Setup.exe default active.json (hell-difficulty auto-runs as custom_difficulty)
 LANG = {'en': 0, 'de': 3, 'ru': 4}
 TEST_ENV = {'DSL_SOFT_TEST': '1'}                                    # the loader's test request files (warn_load ...), test starts only
 GAME_SAVE_NAME = 'AshHunter__AutoSave_c88ac7e819f54532914b71c9929c4ba8_0.json'
@@ -300,7 +302,7 @@ def item2(w, rep, a):
 
 def _item2(w, rep, a, I):
     import re
-    en = ['custom-modes', 'gcd-cdr', ZETU, 'zetu-probe', 'multiplayer']
+    en = ['custom-modes', ZETU, 'zetu-probe', 'multiplayer']
     w.prepare(lang=0, active=en, settings={ZETU: {'max_units': 8}})
     w.start(env=TEST_ENV)
     L = w.text(W.PROF + r'\dsload.log') or ''
@@ -377,18 +379,23 @@ def _item2(w, rep, a, I):
             pass
         time.sleep(1.5); sh(f'dungeon_8_{n}')
         L = dl(0)
-        fit = re.findall(view + r': (\d+) units shown, row scale ([\d.]+), x (-?\d+)\.\.(-?\d+) of (\d+) px', L)
+        fit = re.findall(view + r': (\d+) units shown, [^()]*\(x (-?\d+)\.\.(-?\d+), bottom (-?\d+) of (\d+)x(\d+) px\)', L)
         rep.check(I, f'5: {n} window: 8 panels (4 stock + 4 copies)', re.search(view + r': 8 panels \(4 stock \+ 4 copies\)', L), [l for l in L.splitlines() if view in l][-2:])
-        rep.check(I, f'5: {n} window: the 8 units inside the screen', fit and fit[-1][0] == '8' and int(fit[-1][2]) >= 0 and int(fit[-1][3]) <= int(fit[-1][4]), fit[-1:])
+        rep.check(I, f'5: {n} window: the 8 units inside the screen',
+                  fit and fit[-1][0] == '8' and int(fit[-1][1]) >= 0 and int(fit[-1][2]) <= int(fit[-1][4]) and int(fit[-1][3]) <= int(fit[-1][5]),
+                  fit[-1:] or [l for l in L.splitlines() if view in l][-2:])
         probe(w, f'toggle {t}'); time.sleep(1)
     P = w.read(W.PROF + r'\player.log', offset=p0)[0].decode('utf-8', 'replace')
     exc = [l for l in P.splitlines() if 'Exception' in l]
     rep.check(I, '5: Inventory / Status / Skill with 8 selected: no exception', not exc, exc[:3])
     m0 = w.mark('dsload.log')
     probe(w, 'result'); time.sleep(4); sh('results_8')
-    L = dl(m0)
-    rep.check(I, '6: result screen: 8 portraits, no overlap', re.search(r'result: 8 portraits \(4 stock \+ 4 copies\).*, no overlap', L)
-              and re.search(r'result: 8 units \+ 0 dead, 8 portraits shown', L), [l for l in L.splitlines() if 'result' in l][-3:])
+    L, Lm = dl(0), dl(m0)
+    rep.check(I, '6: result screen: 8 portraits shown (two lines)',
+              re.search(r'result: 8 portraits \(4 stock \+ 4 copies\)', L)
+              and re.search(r'result: 8 shown, two lines', Lm)
+              and re.search(r'result: 8 units \+ 0 dead, 8 portraits shown', Lm),
+              [l for l in Lm.splitlines() if 'result:' in l][-3:] or [l for l in L.splitlines() if 'result:' in l][-3:])
     scan_logs(w, rep, I)
     fresh_logs(w, rep, '2')
 
@@ -425,7 +432,7 @@ def item3(w, rep, a, mac):
 
 def mac_host_with_extra(mac, a):
     """Mac copy W hosts the base save with ZET-U on + a setting the VM lacks; returns its menu port"""
-    mac.start(BASE_MODS[:3] + [ZETU, 'multiplayer'], {ZETU: {'max_units': 7}})
+    mac.start([m for m in BASE_MODS if m != 'multiplayer'] + [ZETU, 'multiplayer'], {ZETU: {'max_units': 7}})
     # the host's save must have no load popup: the wiki Template save shows the stock "Lock Consecration" Yes/No popup on
     # load, and a host with that popup open never sends the join save (known join deadlock, fixed only in branch popupfix)
     work = os.path.join(os.path.dirname(MAC_CTL), 'save_in_host.json')
@@ -711,13 +718,13 @@ def itemS(w, rep, a):
         rl = w.text(W.PROF + r'\rig.log') or ''
         rep.check(I, 'test multiplayer.dll loaded (ctl.pid written)', w.exists(W.PROF + r'\ctl.pid'), [l for l in rl.splitlines() if 'control port' in l][-1:])
         old = w.pid; t = time.time()
-        w.ui({'op': 'open'}); w.ui({'op': 'click', 'target': 'mod:gcd-cdr'}); w.ui({'op': 'click', 'target': 'apply'})
+        w.ui({'op': 'open'}); w.ui({'op': 'click', 'target': 'mod:hell-difficulty'}); w.ui({'op': 'click', 'target': 'apply'})
         new = w.wait_restart(old, 180)
         w.wait(w.on_title, 'the restarted game at the title', 120)
         rl = w.text(W.PROF + r'\rig.log') or ''
         rep.check(I, 'after a soft restart the new process answers on the control port', new != old,
                   f'pid {old} -> {new} in {time.time() - t:.0f} s; ' + ' | '.join(l[13:] for l in rl.splitlines() if 'control port' in l)[-300:])
-        w.ui({'op': 'open'}); w.ui({'op': 'click', 'target': 'mod:gcd-cdr'}); w.ui({'op': 'click', 'target': 'apply'})   # back on
+        w.ui({'op': 'open'}); w.ui({'op': 'click', 'target': 'mod:hell-difficulty'}); w.ui({'op': 'click', 'target': 'apply'})   # back on
         w.wait_restart(new, 180)
         fresh_logs(w, rep, 'S')
 
@@ -755,7 +762,7 @@ def itemP(w, rep, a):
     # (never the owner's LocalLow / Steam Cloud saves). No DSRIG_CTL, no DSRIG_PORT, no token, no test variables.
     pe = {'SteamAppId': '2798330', 'SteamGameId': '2798330', 'DSRIG_DIR': W.PROF, 'DSRIG_LIVE': '1', 'DSRIG_FPS': '60',
           'DSL_MODS_DIR': W.ROOT + r'\mods', 'DSL_PROFILE': W.DATA + r'\Mods\active.json', 'DSL_LOG_DIR': W.PROF,
-          'DSML_SESSION': W.DATA + r'\Mods\worlds.json', 'DSML_BUILD': '25846389', 'DSML_APP': W.GAME, 'DSML_DATA': W.DATA,
+          'DSML_SESSION': W.DATA + r'\Mods\worlds.json', 'DSML_BUILD': os.environ.get('DSML_BUILD', '27498443'), 'DSML_APP': W.GAME, 'DSML_DATA': W.DATA,
           'DSML_GAME_SAVES': W.WORK + r'\fake_gamesaves', 'DSL_STEAM': '0', 'DSML_ROOT': W.ROOT, 'DOORSTOP_DISABLE': '1'}
     env = [f'{k}={w.expand(v)}' for k, v in pe.items()]
     genv = getattr(w, '_genv', None) or {}
@@ -808,8 +815,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('--out', required=True); p.add_argument('--setup'); p.add_argument('--prev-setup')
     p.add_argument('--items', default='1,2,3,4,5'); p.add_argument('--mac-build'); p.add_argument('--mp-dll')
-    p.add_argument('--save-base', default=os.path.join(SAVES, 'base_25846389.json'))
-    p.add_argument('--save-dungeon', default=os.path.join(SAVES, 'boss_golem_25846389.json'))
+    p.add_argument('--save-base', default=os.path.join(SAVES, 'base_27498443.json'))
+    p.add_argument('--save-dungeon', default=os.path.join(SAVES, 'boss_golem_27498443.json'))
     p.add_argument('--save-host', default=SEED_7)
     p.add_argument('--update-only', action='store_true')
     p.add_argument('--http-record', action='store_true')             # item P: record the HTTP case instead of failing on it             # item 1: only the new Setup over the installed one                    # Mac host for items 3 / 4 (vmwin2's passing rejoin: this save)

@@ -4,7 +4,20 @@ Owner play rule: never start copies while the owner's modded game runs (wait_own
 import json, os, shutil, subprocess, sys, time
 W = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(W, 'rig')); import rig  # noqa: E402  (worktree rig.py: EXTRA_ENV)
-TPL = os.path.expanduser('~/dungeonsettlersdb/site/assets/saves/base_25846389.json')
+def _pick_tpl(build='27498443', dylib_dir=None):
+    cands = []
+    if dylib_dir:
+        cands.append(os.path.join(dylib_dir, f'base_{build}.json'))
+    cands += [os.path.expanduser(f'~/dungeonsettlersdb/site/assets/saves/base_{build}.json'),
+              os.path.expanduser('~/ds_multiplayer/build/base_27498443.json'),
+              os.path.expanduser('~/dungeonsettlersdb/site/assets/saves/base_25846389.json')]
+    for p in cands:
+        if os.path.isfile(p):
+            return p
+    return os.path.expanduser('~/dungeonsettlersdb/site/assets/saves/base_25846389.json')
+
+
+TPL = _pick_tpl(os.environ.get('DSRIG_BUILD', '27498443'))
 HOME = os.path.expanduser('~/ds_multiplayer/ext/foreign_expedition/fixtures/home_Elven.json')
 H_UNITS = ['477ad25a-7c22-43f5-be28-db055895297e', '137a4264-054d-4b21-81f2-a69d349a3bd0']   # Ivan, Silvarion
 G_UNITS = ['92be08ca-b7de-497a-a4ea-9aac4be0b603', 'acd20405-56c9-4360-80f6-b4c84e1a9ba4']   # Leo, Leonis
@@ -25,7 +38,8 @@ class T:
         self.out = os.path.join(W, 'ext', 'pvpfix', 'out', self.tag); os.makedirs(self.out, exist_ok=True)
         self.logf = open(os.path.join(self.out, 'test.log'), 'a'); self.results = {}
         self.lane = f'pvpfix-{os.getpid()}'
-        cm = os.path.join(os.path.dirname(rig.DYLIB), 'custom-modes.dylib')
+        self.orig_dylib_dir = os.path.dirname(rig.DYLIB)
+        cm = os.path.join(self.orig_dylib_dir, 'custom-modes.dylib')
         snap = os.path.join(self.out, 'dsrig.dylib'); shutil.copy2(rig.DYLIB, snap)
         if os.path.exists(cm): shutil.copy2(cm, os.path.join(self.out, 'custom-modes.dylib'))   # Units Laboratory next to it (copies with DSRIG_CUSTOM=1 load it)
         rig.DYLIB = snap   # this run's own copy: later builds never mix in
@@ -100,14 +114,18 @@ class T:
             # the PvP Rules box keeps the last used rules per copy: an earlier test's (CTF, 300 s rounds, map 2) set it apart
             r = os.path.join(rig.idir(x), 'data', 'ModData', 'multiplayer', 'pvp_rules.txt')
             if os.path.exists(r): os.replace(r, r + '.last_' + time.strftime('%Y%m%d-%H%M%S'))
+        bp = os.path.join(rig.idir(H), '.rig_build')
+        build = open(bp).read().strip() if os.path.isfile(bp) else os.environ.get('DSRIG_BUILD', '27498443')
+        tpl_path = _pick_tpl(build, self.orig_dylib_dir)
         cache = os.path.join(rig.idir(H), 'data', 'Mods', 'custom-modes', 'wiki', 'saves'); os.makedirs(cache, exist_ok=True)
-        shutil.copy2(TPL, os.path.join(cache, os.path.basename(TPL)))
+        shutil.copy2(tpl_path, os.path.join(cache, f'base_{build}.json'))
         self.work = {}
         for x in (H, G):
             self.work[x] = os.path.join(rig.idir(x), 'save_in'); os.makedirs(self.work[x], exist_ok=True)
             shutil.copy2(HOME, os.path.join(self.work[x], 'my_home.json'))
         rig.EXTRA_ENV.clear()
-        for x, d in (game_saves or {}).items(): rig.EXTRA_ENV[x] = {'DSML_GAME_SAVES': d}
+        for x in (H, G): rig.EXTRA_ENV[x] = {'DSMP_MAPS_DIR': self.orig_dylib_dir}
+        for x, d in (game_saves or {}).items(): rig.EXTRA_ENV.setdefault(x, {})['DSML_GAME_SAVES'] = d
         for x, e in (env or {}).items(): rig.EXTRA_ENV.setdefault(x, {}).update(e)
 
     def host_world(self, bo_down=1, secs_down=2):

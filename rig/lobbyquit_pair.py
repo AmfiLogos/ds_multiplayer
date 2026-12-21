@@ -109,7 +109,13 @@ def main():
     def host_and_join():
         press(H, 'MULTIPLAYER'); press(H, 'HOST'); press(H, 'LOAD_SAVE'); time.sleep(2)
         c(H, cmd='load_save', file=src, det=0)
-        wait('host lobby', lambda: ms(H).get('state') in ('lobby', 'MPM_LOBBY', 6) or ms(H).get('lw', {}).get('active'), timeout=600)
+        def _host_lobby():
+            m = ms(H)
+            if m.get('solo', {}).get('state') == 2 and m.get('box', {}).get('on'):
+                log('host: single-player copy box: No', c(H, cmd='mpm_box', action='cancel'))
+                return False
+            return m.get('state') in ('lobby', 'MPM_LOBBY', 6) or m.get('lw', {}).get('active')
+        wait('host lobby', _host_lobby, timeout=600)
         return join()
 
     def join():

@@ -7,7 +7,7 @@
     "IsToggleCollectingLog": false,
     "MoveScreenByEdgeScreen": false,
     "CameraMovementSpeedScale": 1.0,
-    "HiddenUpdateNoticeVersion": -1,
+    "HiddenUpdateNoticeVersion": 999999,
     "IsKeyboardEnvironmentNoticeAcknowledged": true
   },
   "GraphicSettingData": {

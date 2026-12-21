@@ -9,8 +9,7 @@ the same set as the Windows kit). One rig pair lease (lane vmwin-mac) is held by
 import hashlib, importlib.util, json, os, shutil, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WL = os.path.expanduser('~/ds_winlane013')
-LOADER = os.environ.get('MAC_LOADER') or os.path.join(WL, 'ds_modloader', 'loader')   # MAC_LOADER: another loader checkout's loader/ (its test_env holds the copy)
+LOADER = os.environ.get('MAC_LOADER') or os.path.expanduser('~/ds_launcher/loader')   # MAC_LOADER: another loader checkout's loader/ (its test_env holds the copy)
 BUILD = os.environ.get('MAC_BUILD') or os.path.join(LOADER, 'build')   # MAC_BUILD: another build folder (dsload.dylib + mods_all/mac)
 sys.path.insert(0, os.path.join(LOADER, 'test'))
 import lrig                                                        # noqa: E402
@@ -23,8 +22,11 @@ LANE = os.environ.get('MAC_LANE', 'vmwin-mac')                  # rig pair lease
 RIG = os.path.expanduser('~/ds_multiplayer/rig/rig.py')
 STATE = os.path.join(os.environ.get('WINBOT_STATE') or os.path.expanduser('~/.ds_winbot'), 'mac_state.json')   # outside the repo
 SEED = os.path.join(lrig.SEED_DATA, 'Saves')
-SAVES = {'hub': 'MoonlightBrigade__AutoSave_41e9c1bb8790492cbdc10f4dcad22179_0.json',      # base map: Teams / expedition
-         'dungeon': 'ElvenExpedition__AutoSave_f816ebc6195c432c9fff754b75ee3738_0.json'}   # map 1 (in a dungeon)
+WIKI_SAVES = os.path.expanduser('~/dungeonsettlersdb/site/assets/saves')
+SAVES = {'hub': os.path.join(WIKI_SAVES, 'base_27498443.json') if os.path.exists(os.path.join(WIKI_SAVES, 'base_27498443.json'))
+                else os.path.join(SEED, 'MoonlightBrigade__AutoSave_41e9c1bb8790492cbdc10f4dcad22179_0.json'),
+         'dungeon': os.path.join(WIKI_SAVES, 'boss_golem_27498443.json') if os.path.exists(os.path.join(WIKI_SAVES, 'boss_golem_27498443.json'))
+                    else os.path.join(SEED, 'ElvenExpedition__AutoSave_f816ebc6195c432c9fff754b75ee3738_0.json')}
 B = dict(MULTIPLAYER=1, HOST=2, BACK=3, LOAD_SAVE=7, START=10, LEAVE=12, JOIN_ADDR=14, CONNECT=15)   # enum mpm_button (mpmenu.h)
 
 _spec = importlib.util.spec_from_file_location('realrig', RIG)
@@ -112,7 +114,7 @@ def files_of(d):
 def install():
     a = app()
     if not os.path.exists(os.path.join(a, 'Contents/MacOS/Dungeon Settlers')):
-        raise SystemExit(f'no copy {X}: run {HERE}/make_instance_wl.sh {X} first')
+        raise SystemExit(f'no copy {X}: run {LOADER}/test/make_instance.sh {X} first')
     fw = os.path.join(a, 'Contents/Frameworks/dsload.dylib'); md = os.path.join(a, 'Contents/Resources/mods')
     src_mods = os.path.join(BUILD, 'mods_all', 'mac')
     changed = False
@@ -122,8 +124,8 @@ def install():
     if not os.path.isdir(md) or files_of(md) != files_of(src_mods):
         tmp = md + '.new'
         if os.path.exists(tmp):
-            os.makedirs(os.path.expanduser('~/ToDelete_2026-10-18/vmwin2'), exist_ok=True)   # no deletes (owner rule)
-            os.replace(tmp, os.path.expanduser('~/ToDelete_2026-10-18/vmwin2/mods.new.' + time.strftime('%Y%m%d-%H%M%S')))
+            old = os.path.join(lrig.idir(X), 'old'); os.makedirs(old, exist_ok=True)
+            os.replace(tmp, os.path.join(old, 'mods.new.' + time.strftime('%Y%m%d-%H%M%S')))
         shutil.copytree(src_mods, tmp)
         if os.path.exists(md):
             old = os.path.join(lrig.idir(X), 'old'); os.makedirs(old, exist_ok=True)
@@ -138,9 +140,10 @@ def install():
 def proof():
     a = app(); md = os.path.join(a, 'Contents/Resources/mods')
     heads = {}
-    for r in ('ds_modloader', 'ds_multiplayer', 'ds_custommodes'):
-        g = subprocess.run(['git', '-C', os.path.join(WL, r), 'log', '-1', '--format=%h %D'], capture_output=True, text=True).stdout.strip()
-        heads[r] = g
+    for k, rp in (('ds_modloader', os.path.dirname(LOADER)), ('ds_multiplayer', os.path.expanduser('~/ds_multiplayer')),
+                  ('ds_custommodes', os.path.expanduser('~/ds_custommodes'))):
+        g = subprocess.run(['git', '-C', rp, 'log', '-1', '--format=%h %D'], capture_output=True, text=True).stdout.strip()
+        heads[k] = g
     p = {'copy': lrig.idir(X), 'repos': heads,
          'dsload.dylib': {'sha256': sha(os.path.join(a, 'Contents/Frameworks/dsload.dylib')), 'same_as_int013_build': sha(os.path.join(a, 'Contents/Frameworks/dsload.dylib')) == sha(os.path.join(BUILD, 'dsload.dylib'))},
          'mods_same_as_int013_build': files_of(md) == files_of(os.path.join(BUILD, 'mods_all', 'mac')) if os.path.isdir(md) else False,
@@ -264,13 +267,26 @@ def cmd_stop():
 
 def cmd_host(which='hub'):
     wait_title(80)
-    src = os.path.join(SEED, SAVES.get(which, which))
+    src = SAVES.get(which, which)
+    if not os.path.isabs(src) and not os.path.exists(src):
+        src = os.path.join(SEED, src)
     work = os.path.join(lrig.idir(X), 'save_in'); os.makedirs(work, exist_ok=True)
     dst = os.path.join(work, os.path.basename(src)); shutil.copy2(src, dst)   # a copy: the backup is only read
     steps = [press('MULTIPLAYER'), press('HOST'), press('LOAD_SAVE')]
     time.sleep(2)
     r = c(cmd='load_save', file=dst, det=0)
-    ok = wait('host session + lockstep', lambda: (lambda s: s if s.get('det', {}).get('locked') and s.get('mp', {}).get('started') else None)(st()), 85, 3)
+    def _host_ready():
+        s = st()
+        if s.get('det', {}).get('locked') and s.get('mp', {}).get('started'):
+            return s
+        try:
+            m = c(cmd='mpm_status')
+            if m.get('lbox_up') == 11 and (m.get('box') or {}).get('on'):
+                c(cmd='mpm_box', action='cancel')                   # v0.1.27 "Keep a single-player copy of this world?" -> No
+        except Exception:
+            pass
+        return None
+    ok = wait('host session + lockstep', _host_ready, 85, 3)
     m = c(cmd='mpm_status')
     s = state(); s.update(role='host', port=m.get('port')); save_state(s)
     out({'host': True, 'save': os.path.basename(src), 'presses': steps, 'load': r, 'port': m.get('port'), 'direct': m.get('direct'),

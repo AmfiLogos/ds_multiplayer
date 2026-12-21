@@ -8,8 +8,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#ifndef IFF_UP
 #define IFF_UP 0x1
+#endif
+#ifndef IFF_LOOPBACK
 #define IFF_LOOPBACK 0x8
+#endif
 struct ifaddrs { struct ifaddrs *ifa_next; char *ifa_name; unsigned ifa_flags; struct sockaddr *ifa_addr; };
 static inline int getifaddrs(struct ifaddrs **out) {
     ULONG sz = 16384; IP_ADAPTER_ADDRESSES *aa = malloc(sz); *out = NULL;

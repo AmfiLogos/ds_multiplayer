@@ -22,7 +22,17 @@ LANE = f'fepvp-{os.getpid()}'                 # unique per run: two runs of one 
 A = sys.argv
 rig.DYLIB = os.path.abspath(A[A.index('--dylib') + 1]) if '--dylib' in A else os.path.join(W, 'build', 'dsrig.dylib')
 TAG = A[A.index('--tag') + 1] if '--tag' in A else time.strftime('v1_%Y%m%d-%H%M%S')
-TPL = os.path.expanduser('~/dungeonsettlersdb/site/assets/saves/base_25846389.json')        # test copy of the wiki file
+def _pick_tpl(build='27498443'):
+    for p in (os.path.join(os.path.dirname(rig.DYLIB), f'base_{build}.json'),
+              os.path.expanduser(f'~/dungeonsettlersdb/site/assets/saves/base_{build}.json'),
+              os.path.expanduser('~/ds_multiplayer/build/base_27498443.json'),
+              os.path.expanduser('~/dungeonsettlersdb/site/assets/saves/base_25846389.json')):
+        if os.path.isfile(p):
+            return p
+    return os.path.expanduser('~/dungeonsettlersdb/site/assets/saves/base_25846389.json')
+
+
+TPL = _pick_tpl(os.environ.get('DSRIG_BUILD', '27498443'))        # test copy of the base template
 HOME = os.path.expanduser('~/ds_multiplayer/ext/foreign_expedition/fixtures/home_Elven.json')  # each player's own save
 H_UNITS = ['477ad25a-7c22-43f5-be28-db055895297e', '137a4264-054d-4b21-81f2-a69d349a3bd0']   # Ivan, Silvarion
 G_UNITS = ['92be08ca-b7de-497a-a4ea-9aac4be0b603', 'acd20405-56c9-4360-80f6-b4c84e1a9ba4']   # Leo, Leonis
@@ -95,8 +105,11 @@ def run(H, G, port):
         if os.path.exists(p): os.replace(p, p + '.last')
         d = os.path.join(rig.idir(x), 'data', 'mp_owners')
         if os.path.exists(d): os.replace(d, d + '_' + time.strftime('%Y%m%d-%H%M%S'))
+    bp = os.path.join(rig.idir(H), '.rig_build')
+    build = open(bp).read().strip() if os.path.isfile(bp) else os.environ.get('DSRIG_BUILD', '27498443')
+    tpl_path = _pick_tpl(build)
     cache = os.path.join(rig.idir(H), 'data', 'Mods', 'custom-modes', 'wiki', 'saves'); os.makedirs(cache, exist_ok=True)
-    shutil.copy2(TPL, os.path.join(cache, os.path.basename(TPL)))
+    shutil.copy2(tpl_path, os.path.join(cache, f'base_{build}.json'))
     work = {}
     for x in (H, G):
         work[x] = os.path.join(rig.idir(x), 'save_in'); os.makedirs(work[x], exist_ok=True)

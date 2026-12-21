@@ -73,16 +73,17 @@ int rect_of(Obj comp, float r[4]);
 static double mono_s(void);
 static const char *palette_color(int idx);
 static const char *cls_name(Obj o) { return o ? *(const char **)((char *)*(void **)o + 0x10) : ""; }
-/* DASText._useTextKey / _textKey by name: Mac 0x7C0 / 0x7C8, Windows 0x7C8 / 0x7D0 (MSVC puts no subclass field in the
-   base's tail padding). The Mac 0x7C0 on Windows cleared the low byte of TextMeshProUGUI.materialIndexPairs: v0.1.21 F1,
-   a guest crashed at the title load (Unity's asset GC walked a chat text of the chat canvas kept across scenes). */
-static int das_off(int k) {                                                 /* 0 _useTextKey, 1 _textKey, 2 _text; -1 = not found */
-    static int off[3] = { -2, -2, -2 }; static const char *const nm[3] = { "_useTextKey", "_textKey", "_text" };
+/* DASText fields by name: Mac 0x7C0..0x7F8, Windows 0x7C8..0x800 (MSVC puts no subclass field in the base's tail
+   padding). The Mac 0x7C0 on Windows cleared the low byte of TextMeshProUGUI.materialIndexPairs: v0.1.21 F1, a guest
+   crashed at the title load (Unity's asset GC walked a chat text of the chat canvas kept across scenes). */
+static int das_off(int k) {                                                 /* 0 _useTextKey, 1 _textKey, 2 _text, 3 _fontStyle, 4 _fontMaterial, 5 _overrideEllipsis, 6 _hasInitDefaults; -1 = not found */
+    static int off[7] = { -2, -2, -2, -2, -2, -2, -2 };
+    static const char *const nm[7] = { "_useTextKey", "_textKey", "_text", "_fontStyle", "_fontMaterial", "_overrideEllipsis", "_hasInitDefaults" };
     if (off[k] == -2) {
         void *c = class_by_name("Refactor.UI", "DASText"); if (!c) return -1;   /* not loaded yet: again next time */
         void *f = F(0x6F8C14, void *(*)(void *, const char *))(c, nm[k]);      /* il2cpp_class_get_field_from_name */
         off[k] = f ? (int)F(0x6F949C, size_t (*)(void *))(f) : -1;            /* il2cpp_field_get_offset */
-        if (off[k] < 0) rig_log("mpmenu: DASText.%s not found: its text key is left as is", nm[k]);
+        if (off[k] < 0) rig_log("mpmenu: DASText.%s not found: field left as is", nm[k]);
         else rig_log("mpmenu: DASText.%s at %#x", nm[k], off[k]);
     }
     return off[k];
@@ -92,6 +93,14 @@ bool das_key_on(Obj t) { int o = das_at(t, 0); return o > 0 && AT(t, o, bool); }
 void das_key_set(Obj t, bool on) { int o = das_at(t, 0); if (o > 0) AT(t, o, bool) = on; }
 void das_key_clear(Obj t) { das_key_set(t, false); int o = das_at(t, 1); if (o > 0) AT(t, o, Obj) = NULL; }   /* our text, no key */
 void das_text_keep(Obj t, Obj s) { int o = das_at(t, 2); if (o > 0) F(0x6F95C8, void (*)(Obj, void **, Obj))(t, (void **)((char *)t + o), s); }   /* _text = s (write barrier) */
+static void das_font_sync(Obj t, int style, int mat) {                      /* keep _fontStyle / _fontMaterial in step with our font/material */
+    int o = das_at(t, 3); if (o > 0) AT(t, o, int32_t) = style;
+    o = das_at(t, 4); if (o > 0) AT(t, o, int32_t) = mat;
+}
+static void das_wrap_sync(Obj t) {                                          /* DASText.Awake/RefreshOnRunTime must snapshot our wrap/overflow, not the template's */
+    int o = das_at(t, 5); if (o > 0) AT(t, o, bool) = false;
+    o = das_at(t, 6); if (o > 0) AT(t, o, bool) = false;
+}
 /* TMP_Text.text: virtual slots 65 (get, +0x548) / 66 (set, +0x558) */
 static Obj tmp_get(Obj t) {
     if (!u_alive(t) || !mm_is(t, K_TMP)) return NULL;
@@ -114,13 +123,17 @@ static void fit_dirty(Obj t);
 static void fit_style(Obj t, float size, int wrap);
 void tmp_set(Obj t, const char *s) {
     if (!u_alive(t) || !mm_is(t, K_TMP)) return;
+    Obj u = u_str_ok(s);
     das_key_set(t, false);                                                  /* DASText._useTextKey: keep our raw text */
+    das_text_keep(t, u);                                                    /* DASText._text: keep ours if Awake/RefreshOnRunTime runs later */
     void *k = *(void **)t;
-    (*(void (**)(Obj, Obj, void *))((char *)k + 0x558))(t, u_str_ok(s), *(void **)((char *)k + 0x560));
+    (*(void (**)(Obj, Obj, void *))((char *)k + 0x558))(t, u, *(void **)((char *)k + 0x560));
     fit_text(t, s);
 }
 static void tmp_set_obj(Obj t, Obj s) {                                     /* the same, with an il2cpp string as is */
     if (!u_alive(t) || !mm_is(t, K_TMP)) return;
+    das_key_set(t, false);
+    das_text_keep(t, s);
     void *k = *(void **)t;
     (*(void (**)(Obj, Obj, void *))((char *)k + 0x558))(t, s, *(void **)((char *)k + 0x560));
     fit_dirty(t);
@@ -666,6 +679,7 @@ static void txt_body_as(Obj t, int field) {
     Obj f = u_gc_get(h_body_font); if (u_alive(f)) F(0x4F0A5A4, void (*)(Obj, Obj, void *))(t, f, NULL);
     Obj g = field || !u_alive(f) ? NULL : mpm_look_material(f, 0, 0);
     txt_mat(t, g ? g : m);
+    das_font_sync(t, 0, field ? 0 : 1);                                     /* EasyRead + Default (field) or SoftOutline16 (body) */
 }
 static void txt_body(Obj t) { txt_body_as(t, 0); }                         /* the language's body font, the game's body look */
 static void txt_field(Obj t) { txt_body_as(t, 1); }                        /* a text field: the plain material (as the game's) */
@@ -674,7 +688,8 @@ void txt_style(Obj t, int cinzel, float size, int align, int wrap) {
     if (!mm_is(t, K_TMP)) return;
     if (size < 14 && lang_cjk()) size = 14;                                 /* CJK floor (fit_min) */
     Obj f = cinzel ? title_font() : NULL;                                  /* titles: the language's title font (Cinzel in Latin languages) */
-    if (u_alive(f)) { F(0x4F0A5A4, void (*)(Obj, Obj, void *))(t, f, NULL); txt_mat(t, mpm_look_material(f, size, 0)); }   /* head / window title */
+    if (u_alive(f)) { F(0x4F0A5A4, void (*)(Obj, Obj, void *))(t, f, NULL); txt_mat(t, mpm_look_material(f, size, 0));
+                      das_font_sync(t, 2, size < 24 ? 1 : 0); }            /* VeryDecorative + SoftOutline16 (<24) or Default (>=24) */
     F(0x4F0B5DC, void (*)(Obj, bool, void *))(t, false, NULL);
     F(0x4F0B340, void (*)(Obj, float, void *))(t, size, NULL);
     F(0x4F0B7BC, void (*)(Obj, int, void *))(t, align, NULL);              /* 513 middle-left, 514 centre, 516 middle-right */
@@ -682,6 +697,7 @@ void txt_style(Obj t, int cinzel, float size, int align, int wrap) {
     F(0x4F0BB74, void (*)(Obj, int, void *))(t, 0, NULL);
     F(0x4F0C254, void (*)(Obj, bool, void *))(t, true, NULL);
     F(0x5260348, void (*)(Obj, bool, void *))(t, false, NULL);             /* raycastTarget off */
+    das_wrap_sync(t);                                                       /* keep our wrap/overflow if DASText.Awake runs later */
     fit_style(t, size, wrap);                                               /* too long for its rect: auto size (text fit) */
 }
 void txt_color(Obj t, Col c) { if (mm_is(t, K_GR)) F(0x52602F8, void (*)(Obj, Col, void *))(t, c, NULL); }
@@ -5096,7 +5112,8 @@ static void solo_frame(void) {
    Multiplayer page's list are two views alive at once: 64 held 35 worlds in one list only (gate13 2026-10-16: 6 worlds
    of the Your save list had no entry, so the filter never hid them). A full table is logged once. */
 #define TAG_ROWS 512
-typedef struct { uintptr_t row, name0, rm; char guid[40]; int hid; char cut[200]; uint32_t fit_h; float fit_lim, fit_x; } tag_row;   /* hid: a save row the list filter turned off (it was on);
+typedef struct { uintptr_t row, name0, rm; char guid[40]; int hid, rm_rc; char cut[200]; uint32_t fit_h; float fit_lim, fit_x; } tag_row;   /* hid: a save row the list filter turned off (it was on);
+                                                                                                   rm_rc: raycastTarget restored after rm's deferred DASText.Awake;
                                                                                                    cut: the world name as M10 cut it ("Moonlight Bri..."), "" = whole */
 static tag_row tcase[TAG_ROWS], tslot[TAG_ROWS];
 static char tag_pending[40];                                                /* the world the Remove box asks about */
@@ -5136,7 +5153,7 @@ static void tag_case_show(tag_row *r) {
         if (!rm) return;
         { char rt[96]; snprintf(rt, sizeof rt, "<u>%s</u>", TR("Remove Tag")); tmp_set(rm, rt); }
         F(0x5260348, void (*)(Obj, bool, void *))(rm, true, NULL);          /* raycastTarget on: the click stops on it (see below) */
-        u_gc_free(r->rm); r->rm = u_gc_new(rm);
+        u_gc_free(r->rm); r->rm = u_gc_new(rm); r->rm_rc = 0;
     }
     u_active(rm, true);
     /* placed in the name text's space, then moved under the row itself (world position kept, drawn last): under the name
@@ -5307,7 +5324,13 @@ static tag_row *tag_rm_at(V3 m) {
     return NULL;
 }
 static void tag_click_frame(void) {
-    if (lbox_up || !popup_open(5) || !F(0x51ACDD0, bool (*)(int, void *))(0, NULL)) return;   /* Input.GetMouseButtonDown(0), load list open */
+    if (!popup_open(5)) return;
+    /* DASText.Awake calls set_raycastTarget(false): if rm was cloned while its row was inactive, restore raycastTarget once it wakes */
+    for (int i = 0; i < TAG_ROWS; i++) if (tcase[i].row && !tcase[i].rm_rc) {
+        Obj rm = u_gc_get(tcase[i].rm);
+        if (u_on_tree(rm)) { F(0x5260348, void (*)(Obj, bool, void *))(rm, true, NULL); tcase[i].rm_rc = 1; }
+    }
+    if (lbox_up || !F(0x51ACDD0, bool (*)(int, void *))(0, NULL)) return;   /* Input.GetMouseButtonDown(0), load list open */
     tag_row *r = tag_rm_at(F(0x51AD4DC, V3 (*)(void *))(NULL));
     if (r) tag_ask(r);
 }
@@ -5330,6 +5353,7 @@ static int lf_loader_panel(void) {
 }
 static int lf_eff(int mode) { return mode == MPM_LIST_SOLO && lf_loader_panel() ? MPM_LIST_ALL : mode; }
 static uintptr_t h_lf_slv, h_lf_tog, h_lf_box;                              /* the list view, our toggle text and its box */
+static int lf_tog_rc;
 static void lf_toggle_sync(Obj slv);
 static tag_row *tag_row_find(tag_row *t, Obj row) {                        /* no new entry (tag_row_of adds one) */
     for (int i = 0; i < TAG_ROWS; i++) if (t[i].row && u_gc_get(t[i].row) == row && u_alive(row)) return &t[i];
@@ -5404,7 +5428,7 @@ static void lf_toggle_sync(Obj slv) {
         if (!tog) return;
         das_key_set(tog, false);                                            /* our text, not a localisation key */
         F(0x5260348, void (*)(Obj, bool, void *))(tog, true, NULL);         /* raycastTarget: the click is ours */
-        u_gc_free(h_lf_tog); h_lf_tog = u_gc_new(tog);
+        u_gc_free(h_lf_tog); h_lf_tog = u_gc_new(tog); lf_tog_rc = 0;
         box = tpl_img ? mk_img(tpl_img, u_tr(low), S_CHK_N, C_WHITE, 0, 0, 20, 20) : NULL;   /* 2x the 10 x 10 box: whole pixels */
         u_gc_free(h_lf_box); h_lf_box = box ? u_gc_new(box) : 0;
         rig_log("mpmenu: load list toggle built (box %s)", box ? "yes" : "no");
@@ -5430,6 +5454,7 @@ static void lf_frame(void) {
     if (was && !open) { lf_other = 0; lf_band(NULL, 0); }                   /* off again next time the list opens; stock list edge back */
     was = open;
     if (!open || lbox_up) return;
+    if (!lf_tog_rc) { Obj tog = u_gc_get(h_lf_tog); if (u_on_tree(tog)) { F(0x5260348, void (*)(Obj, bool, void *))(tog, true, NULL); lf_tog_rc = 1; } }
     Obj slv = u_gc_get(h_lf_slv);
     if (u_alive(slv) && frames % 15 == 0 && mpm_list_mode(&M) != lf_mode) { lf_mode = mpm_list_mode(&M); lf_apply(slv, "mode changed"); }
     if (F(0x51ACDD0, bool (*)(int, void *))(0, NULL)) {                    /* mouse down on the toggle */

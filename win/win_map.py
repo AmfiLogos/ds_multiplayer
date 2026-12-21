@@ -64,19 +64,26 @@ def load_script(d):
         sig = MI.sub("MethodInfo", m["Signature"])
         meth.setdefault(m["Address"], (m["Name"], sig))
         byname[(m["Name"], sig)].append(m["Address"])
-    md = {}; mdn = {}
+    md = {}; mdn = collections.defaultdict(list); md_idx = {}
     for m in s["ScriptMetadata"]:
-        md[m["Address"]] = m["Name"]; mdn.setdefault(m["Name"], m["Address"])
+        md[m["Address"]] = m["Name"]
+        md_idx[m["Address"]] = len(mdn[m["Name"]])
+        mdn[m["Name"]].append(m["Address"])
     for m in s["ScriptMetadataMethod"]:
-        md[m["Address"]] = m["Name"]; mdn.setdefault(m["Name"], m["Address"])
+        md[m["Address"]] = m["Name"]
+        md_idx[m["Address"]] = len(mdn[m["Name"]])
+        mdn[m["Name"]].append(m["Address"])
     for m in s["ScriptString"]:
-        md.setdefault(m["Address"], "string:" + m["Value"][:60])
-        mdn.setdefault("string:" + m["Value"][:60], m["Address"])
+        key = "string:" + m["Value"][:60]
+        if m["Address"] not in md:
+            md[m["Address"]] = key
+            md_idx[m["Address"]] = len(mdn[key])
+            mdn[key].append(m["Address"])
     starts = sorted(set(meth) | set(s["Addresses"]))
-    return meth, byname, md, mdn, starts
+    return meth, byname, md, mdn, md_idx, starts
 
-mac_meth, mac_byname, mac_md, mac_mdn, mac_starts = load_script(A.mac_dump)
-win_meth, win_byname, win_md, win_mdn, win_starts = load_script(A.win_dump)
+mac_meth, mac_byname, mac_md, mac_mdn, mac_md_idx, mac_starts = load_script(A.mac_dump)
+win_meth, win_byname, win_md, win_mdn, win_md_idx, win_starts = load_script(A.win_dump)
 # all names an address carries (shared generic code has several)
 mac_names_at = collections.defaultdict(list)
 for (nm, sig), addrs in mac_byname.items():
@@ -177,7 +184,9 @@ for v in sorted(used):
         else:
             rows.append(("method", nm, v, w, "ok" if uniq else "ok-overload-order", note, where))
     elif v in mac_md:
-        nm = mac_md[v]; w = win_mdn.get(nm)
+        nm = mac_md[v]; ws = win_mdn.get(nm)
+        idx = mac_md_idx.get(v, 0)
+        w = ws[min(idx, len(ws) - 1)] if ws else None
         rows.append(("metadata", nm, v, w, "ok" if w else "MISSING", "", where))
     elif v in mac_exp:
         nm = mac_exp[v]; w = win_exp.get(nm)

@@ -89,12 +89,21 @@ def main():
         src = os.path.join(work, 'demo_buffed.json')
         from demo import make_demo_save
         make_demo_save(src)
+        def _host_ready():
+            m = c(H, cmd='mpm_status')
+            if m.get('solo', {}).get('state') == 2 and m.get('box', {}).get('on'):
+                log('host: single-player copy box: No', c(H, cmd='mpm_box', action='cancel'))
+            s = st(H)
+            return s.get('det', {}).get('locked') and s.get('mp', {}).get('started')
         c(H, cmd='load_save', file=src, det=0)
-        wait('host session + lock', lambda: (lambda s: s.get('det', {}).get('locked') and s.get('mp', {}).get('started'))(st(H)))
+        wait('host session + lock', _host_ready)
         port = c(H, cmd='mpm_status').get('port')
         join_guest(port)
+        time.sleep(2)
+        hs = c(H, cmd='mpm_status').get('state', '')
+        if 'LOBBY' in hs.upper():
+            log('host presses Start (lobby closes, the owner\'s normal path)', press(H, 'START'))
         wait('both running', lambda: not mp(H).get('paused') and not mp(G).get('paused'), timeout=180)
-        log('host presses Start (lobby closes, the owner\'s normal path)', press(H, 'START'))
         us = c(H, cmd='list_units')['units']
         mine = [u for u in us if u['faction'] == 1 and not u['dead'] and 'cell' in u][:2]
         for u in mine:
@@ -178,7 +187,7 @@ def main():
         rig.wait_for(H, lambda s: s.get('scene') == 1 and not s.get('busy'), 'host title', timeout=1500); time.sleep(3)
         press(H, 'MULTIPLAYER'); press(H, 'HOST'); press(H, 'LOAD_SAVE'); time.sleep(2)
         c(H, cmd='load_save', file=os.path.join(rig.idir(H), 'data', 'Saves', 'mp_owner_test.json'), det=0)
-        wait('new host session + lock', lambda: (lambda s: s.get('det', {}).get('locked') and s.get('mp', {}).get('started'))(st(H)), timeout=600)
+        wait('new host session + lock', _host_ready, timeout=600)
         time.sleep(3)
         o = c(H, cmd='mp_owner', guid=gu['guid'])
         check('E. new session from the saved world: the guest\'s unit is RESERVED for him', o.get('owner') == -2 and o.get('name'), str(o))

@@ -68,7 +68,13 @@ def main():
         time.sleep(3)
         press(H, 'MULTIPLAYER'); press(H, 'HOST'); press(H, 'LOAD_SAVE'); time.sleep(2)
         c(H, cmd='load_save', file=src, det=0)
-        wait('host session + lock', lambda: (lambda s: s.get('det', {}).get('locked') and s.get('mp', {}).get('started'))(st(H)))
+        def _host_ready():
+            m = c(H, cmd='mpm_status')
+            if m.get('solo', {}).get('state') == 2 and m.get('box', {}).get('on'):
+                log('host: single-player copy box: No', c(H, cmd='mpm_box', action='cancel'))
+            s = st(H)
+            return s.get('det', {}).get('locked') and s.get('mp', {}).get('started')
+        wait('host session + lock', _host_ready)
         port[0] = c(H, cmd='mpm_status').get('port')
 
     def join_guest():

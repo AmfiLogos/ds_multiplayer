@@ -515,7 +515,8 @@ class Win:
 
     def prepare(self, lang=None, update_notice=False, consent=None, active=None, settings=None, saves=None):
         """profile files before a start. lang = SaveCurrentLanguageType (0 English, 4 German ... as the game numbers them);
-        update_notice False hides the stock Update Notice (HiddenUpdateNoticeVersion 1, like the Mac rig's prefs);
+        update_notice False hides the stock Update Notice (HiddenUpdateNoticeVersion 999999, like the Mac rig's prefs);
+        also acknowledges the Update 4 keyboard environment notice (IsKeyboardEnvironmentNoticeAcknowledged=True);
         consent 'no'/'yes' pre-answers the crash-report question (None = leave it); active = enabled mod ids;
         settings = {mod: {key: value}}; saves = {guest name: local file} copied into the profile's Saves."""
         us = self.json_file(DATA + r'\UserSetting.json') or json.load(open(os.path.join(HERE, 'UserSetting.template.json')))
@@ -525,7 +526,8 @@ class Win:
             if lang is not None:
                 g['SaveCurrentLanguageType'] = lang
             if not update_notice:
-                g['HiddenUpdateNoticeVersion'] = max(1, g.get('HiddenUpdateNoticeVersion', -1))
+                g['HiddenUpdateNoticeVersion'] = max(999999, g.get('HiddenUpdateNoticeVersion', -1))
+            g['IsKeyboardEnvironmentNoticeAcknowledged'] = True
             gr.update(SaveCurrentScreenType=1, ResolutionWidth=1728, ResolutionHeight=1000, WindowedResolutionWidth=1728,
                       WindowedResolutionHeight=1000)
             self.write(DATA + r'\UserSetting.json', json.dumps(us, indent=1))
@@ -553,7 +555,7 @@ class Win:
              'DSRIG_WRITE_DIRS': WORK, 'DSRIG_READ_DIRS': WORK,  # test-command file paths: the copy folder + the test work folder
              'DSL_CLOUD': '0', 'DSMODDED_NO_STEAM': '1',     # never the owner's Steam Cloud from a test copy (VM = his account)
              'DSL_MODS_DIR': ROOT + r'\mods', 'DSL_PROFILE': DATA + r'\Mods\active.json',
-             'DSL_LOG_DIR': PROF, 'DSML_SESSION': DATA + r'\Mods\worlds.json', 'DSML_BUILD': '25846389', 'DSML_APP': GAME,
+             'DSL_LOG_DIR': PROF, 'DSML_SESSION': DATA + r'\Mods\worlds.json', 'DSML_BUILD': os.environ.get('DSML_BUILD', '27498443'), 'DSML_APP': GAME,
              'DSML_DATA': DATA, 'DSML_GAME_SAVES': WORK + r'\fake_gamesaves', 'DSL_UI_TEST': UITEST, 'DSL_STEAM': '0',
              'DSML_ROOT': ROOT, 'DOORSTOP_DISABLE': '1', 'DSL_UPDATE': '0'}
         e.update(extra or {})                                # a value None leaves that variable out
@@ -683,8 +685,18 @@ class Win:
             self.press('MULTIPLAYER', 'title_menu')
         self.press('HOST', 'title_host'); self.press('LOAD_SAVE', 'pick_save')
         r = self.cmd(cmd='load_save', file=guest_save, det=0)
-        s = self.wait(lambda: (lambda s: s if (s.get('det') or {}).get('locked') and (s.get('mp') or {}).get('started') else None)(self.status()),
-                      'host session + lockstep', timeout)
+        def _host_ready():
+            s = self.status()
+            if (s.get('det') or {}).get('locked') and (s.get('mp') or {}).get('started'):
+                return s
+            try:
+                m = self.mpm()
+                if m.get('lbox_up') == 11 and (m.get('box') or {}).get('on'):
+                    self.box('cancel')                              # v0.1.27 "Keep a single-player copy of this world?" -> No
+            except Exception:
+                pass
+            return None
+        s = self.wait(_host_ready, 'host session + lockstep', timeout)
         m = self.mpm()
         return {'load': r, 'port': m.get('port'), 'state': m.get('state'), 'tick': s.get('tick')}
 

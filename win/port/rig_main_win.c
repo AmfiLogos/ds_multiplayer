@@ -63,10 +63,19 @@ __attribute__((used)) void *filt_pick(uintptr_t self, int i) {
                               rig_log("filter %s: class %s.%s = %p", FILT[i].who, FILT[i].ns, FILT[i].cls, FILT[i].klass); }
         return k && k == FILT[i].klass ? FILT[i].repl : FILT[i].orig;
     }
-    const volatile char *n = k ? *(const char **)((char *)k + 0x10) : NULL, *c = FILT[i].cls;
-    int eq = n != NULL;
-    for (int j = 0; eq; j++) { if (n[j] != c[j]) eq = 0; else if (!c[j]) break; }
-    return eq ? FILT[i].repl : FILT[i].orig;
+    const volatile char *n = k ? *(const char **)((char *)k + 0x10) : NULL;
+    const char *c = FILT[i].cls;
+    if (n) {
+        for (const char *p = c; ; ) {
+            int j = 0;
+            while (p[j] && p[j] != '|' && n[j] == p[j]) j++;
+            if ((!p[j] || p[j] == '|') && !n[j]) return FILT[i].repl;
+            while (p[j] && p[j] != '|') j++;
+            if (!p[j]) break;
+            p += j + 1;
+        }
+    }
+    return FILT[i].orig;
 }
 #define FILTFN(i) __attribute__((naked)) static void filt##i(void) { __asm__ volatile( \
     "push %rcx\n push %rdx\n push %r8\n push %r9\n sub $0x68, %rsp\n" \
@@ -85,8 +94,9 @@ static Filt FILT[] = {
     { "ui ClanDataContainer.get_CurrentPopulation", "ClanDataContainer", (void *)filt4, 0, 0, "Refactor", 0, 0 },   /* 65 */
     { "ui ClanDataContainer.get_MaxPopulation", "ClanDataContainer", (void *)filt5, 0, 0, "Refactor", 0, 0 },       /* 29 */
     /* core_next fast mp load (mp_game.c h_stabilize): the campaign load's wait coroutine is one body with the map
-       transition finalization / abort waits (d__13, d__9); only the load's iterator class gets the skip */
-    { "WaitUntilGameStabilizes.MoveNext", "<WaitUntilGameStabilizes>d__103", (void *)filt6, 0, 0 },                /* 3 */
+       transition finalization / abort waits (d__13, d__9); only the load's iterator class gets the skip
+       (d__103 on build 25846389, d__109 on Update 4 build 27498443). */
+    { "WaitUntilGameStabilizes.MoveNext", "<WaitUntilGameStabilizes>d__103|<WaitUntilGameStabilizes>d__109", (void *)filt6, 0, 0 },  /* 3 */
 };
 #define NFILT 7
 /* main thread, first MainFlow.Update (il2cpp is up, managed code runs): the late entries' class pointers. Not at their

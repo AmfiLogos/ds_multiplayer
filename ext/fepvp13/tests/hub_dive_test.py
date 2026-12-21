@@ -17,7 +17,38 @@ import fe_save as fe
 import rig
 
 rig.DYLIB = os.path.abspath(sys.argv[sys.argv.index('--dylib') + 1]) if '--dylib' in sys.argv else os.path.join(W, 'build', 'dsrig.dylib')
-TPL = os.path.expanduser('~/dungeonsettlersdb/site/assets/saves/base_25846389.json')   # test copy of the wiki file
+
+
+def _inst_build(x):
+    p = os.path.join(rig.idir(x), '.rig_build')
+    if os.path.isfile(p):
+        b = open(p).read().strip()
+        if b:
+            return b
+    return os.environ.get('DSRIG_BUILD', '27498443')
+
+
+def _inst_version(x, build):
+    import plistlib
+    pl = os.path.join(rig.idir(x), 'DungeonSettlers.app', 'Contents', 'Info.plist')
+    if os.path.isfile(pl):
+        v = plistlib.load(open(pl, 'rb')).get('CFBundleShortVersionString')
+        if v:
+            return str(v)
+    return 'DS_B.0.4.29' if build == '25846389' else 'DS_B.0.4.41'
+
+
+def _pick_tpl(build):
+    for p in (os.path.join(os.path.dirname(rig.DYLIB), f'base_{build}.json'),
+              os.path.expanduser(f'~/dungeonsettlersdb/site/assets/saves/base_{build}.json'),
+              os.path.expanduser('~/ds_multiplayer/build/base_27498443.json'),
+              os.path.expanduser('~/dungeonsettlersdb/site/assets/saves/base_25846389.json')):
+        if os.path.isfile(p):
+            return p
+    return os.path.expanduser('~/dungeonsettlersdb/site/assets/saves/base_25846389.json')
+
+
+TPL = _pick_tpl(os.environ.get('DSRIG_BUILD', '27498443'))   # test copy of the base template
 GAME_SAVES = None                                    # set in run(): the copies' "game folder" (copies only, never the real one)
 B = dict(MULTIPLAYER=1, HOST=2, LOAD_SAVE=7, START=10, JOIN_ADDR=14, CONNECT=15, HOST_FE=123)
 B.update(json.loads(os.popen(f'python3 {W}/ext/fepvp13/tools/mpm_ids.py {W}').read()))   # menu ids of this build
@@ -126,13 +157,22 @@ def run(H, G):
         for sub in ('fe', 'mp_owners'):
             d = os.path.join(rig.idir(x), 'data', sub)
             if os.path.exists(d): os.replace(d, d + '_' + time.strftime('%Y%m%d-%H%M%S'))
+    build = _inst_build(H)
+    ver = _inst_version(H, build)
+    tpl_path = _pick_tpl(build)
+    hub_name = f'hub_{build}.json'
     gdir = os.path.join(OUT, 'game_saves'); os.makedirs(gdir)       # DSRIG_FE_GAME_SAVES: what the Bring window lists as "Game folder"
     os.environ['DSRIG_FE_GAME_SAVES'] = gdir
     gsave = os.path.join(gdir, 'guest_home_base.json')   # owner rule 2026-10-21: dives bring the wiki BASE save's units (buffed, cannot die)
-    open(gsave, 'w').write(open(TPL).read().replace('"Version":"DS_B.0.4.11"', '"Version":"DS_B.0.4.29"').replace('"Version": "DS_B.0.4.11"', '"Version": "DS_B.0.4.29"'))   # a save of today's game (Bring refuses other game versions)
-    hsave = os.path.join(gdir, 'host_home_Moonlight.json'); shutil.copy2(os.path.join(ROOT, 'fixtures', 'hub_Moonlight_mp.json'), hsave)
+    gdoc = json.load(open(tpl_path, encoding='utf-8-sig'))
+    gdoc.setdefault('CampaignSaveHeader', {})['Version'] = ver      # a save of today's game (Bring refuses other game versions)
+    json.dump(gdoc, open(gsave, 'w', encoding='utf-8'), indent=2)
+    hsave = os.path.join(gdir, 'host_home_Moonlight.json')
+    hdoc = json.load(open(os.path.join(ROOT, 'fixtures', 'hub_Moonlight_mp.json'), encoding='utf-8-sig'))
+    hdoc.setdefault('CampaignSaveHeader', {})['Version'] = ver
+    json.dump(hdoc, open(hsave, 'w', encoding='utf-8'), indent=2)
     cache = os.path.join(rig.idir(H), 'data', 'Mods', 'custom-modes', 'wiki', 'saves'); os.makedirs(cache, exist_ok=True)
-    shutil.copy2(TPL, os.path.join(cache, os.path.basename(TPL)))          # the wiki cache (the game downloads it once)
+    shutil.copy2(tpl_path, os.path.join(cache, f'base_{build}.json'))          # the wiki cache (the game downloads it once)
     home = fe.load(gsave)
     units = sorted(fe.clan_units(home), key=lambda u: -len(fe.item_guids_of(fe.ec_of(home)[u[0]])))
     gpick = [units[0][0], units[1][0]]
@@ -177,7 +217,7 @@ def run(H, G):
     hub_pre = None
     if HUBMAP:   # owner 2026-10-21: the hub = a player's full base, no units before the start, everything unlocked
         rl = open(os.path.join(rig.idir(H), 'rig.log'), errors='replace').read()
-        check('hub map: the hub was built from the shipped hub map', f'map ' in rl and 'hub_25846389.json' in rl and 'built from the hub map' in rl,
+        check('hub map: the hub was built from the shipped hub map', f'map ' in rl and hub_name in rl and 'built from the hub map' in rl,
               next((l for l in rl.splitlines()[::-1] if 'fe hub:' in l and 'built from' in l), '')[:200])
         sv = os.path.join(rig.idir(H), 'data', 'fe', 'hub_built.json')   # 0.1.26: the hub leaves no file in Saves; test copies keep the built hub here
         w0 = json.load(open(sv)); hub_pre = w0
@@ -233,7 +273,7 @@ def run(H, G):
     ht = {x: sum(i.get('amount', 1) for i in its[x] if i.get('key') == 'ITEM_Hardtack') for x in (H, G)}
     if HUBMAP:   # the hub map's own storage (the player's base), no added stock
         check('hub map: the same ground items in the hub on both peers', len(its[H]) == len(its[G]), f'items {len(its[H])}/{len(its[G])}')   # ui_items = ground items only; storage is in the buildings
-        hint = [(int(p_['x']), int(p_['y'])) for p_ in json.load(open(os.path.join(os.path.dirname(rig.DYLIB), 'hub_25846389.json')))['MPHubTemplate']['spawn']]
+        hint = [(int(p_['x']), int(p_['y'])) for p_ in json.load(open(os.path.join(os.path.dirname(rig.DYLIB), hub_name)))['MPHubTemplate']['spawn']]
         cells = [u['cell'] for u in c(H, cmd='list_units', map=0)['units'] if u['faction'] == 1 and 'cell' in u]
         check('hub map: the brought units stand where the map\'s units stood (spawn cells)', len(cells) == 3 and all(min(abs(cl[0] - h_[0]) + abs(cl[1] - h_[1]) for h_ in hint) <= 8 for cl in cells), f'{cells} vs {hint}')
     else:

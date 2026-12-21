@@ -57,10 +57,13 @@ void txt_fit_text(Obj t, const char *s);
 void txt_fit_stock(Obj t);                                 /* the stock notice box text: auto size while ours is up */
 float txt_fit_w(Obj t, float w, float h);                  /* mpmenu.c: the width a one-line box needs (its text too long even at 0.75) */
 float txt_text_h(Obj t, float w);                          /* mpmenu.c: the height of a text at its design size, wrapped at w (0: not measured) */
+void das_text_keep(Obj t, Obj s);                             /* mpmenu.c: DASText._text by field name (Mac +0x7D0, Win +0x7D8) */
 static void tmp_set(Obj t, const char *s) {
     if (!ui_is(t, K_TMP)) return;
+    Obj u = u_str(s);
     void *k = *(void **)t;
-    (*(void (**)(Obj, Obj, void *))((char *)k + 0x558))(t, u_str(s), *(void **)((char *)k + 0x560));
+    (*(void (**)(Obj, Obj, void *))((char *)k + 0x558))(t, u, *(void **)((char *)k + 0x560));
+    das_text_keep(t, u);
     txt_fit_text(t, s);
 }
 /* class name of an object (Il2CppClass.name at +0x10) */
@@ -2383,12 +2386,11 @@ static uintptr_t h_hdrbg, h_hdrline, h_gear, h_cog, h_tog, h_chev, h_lora, h_cin
    "Direkt (...)" between the rows, "Du" on a third line, a long CJK name wrapped over the panel's bottom border) */
 static uintptr_t h_rname[PL_MAXROWS], h_rright[PL_MAXROWS];
 static char pl_rl[PL_MAXROWS][256], pl_rr[PL_MAXROWS][200];
-static void obj_text(Obj t, const char *txt) {             /* plist_set for a text outside h_pl (DASText keeps _text = ours) */
+static void obj_text(Obj t, const char *txt) {             /* plist_set for a text outside h_pl (tmp_set keeps DASText._text = ours) */
     char cur[600]; if (!u_alive(t)) return;
     str_utf8(tmp_get(t), cur, sizeof cur);
     if (!strcmp(cur, txt)) return;
     tmp_set(t, txt);
-    if (!strcmp(cls_name(t), "DASText")) F(0x6F95C8, void (*)(Obj, void **, Obj))(t, (void **)((char *)t + RFO("Refactor.UI", "DASText", "_text", 0x7D0)), u_str(txt));
 }
 static uintptr_t h_band, h_arrow;                            /* (probes: header background / collapse button) */
 static const char *pl_dot = "•";
@@ -2424,16 +2426,14 @@ static float tmp_pref_w(Obj t) {                             /* TMP_Text.preferr
     void *k = *(void **)t;
     return (*(float (**)(Obj, void *))((char *)k + 0x678))(t, *(void **)((char *)k + 0x680));
 }
-void das_text_keep(Obj t, Obj s);                             /* mpmenu.c */
 static void plist_set(int i, const char *txt) {
     Obj t = u_gc_get(h_pl[i]); char cur[3000];
     if (!u_alive(t)) return;
     str_utf8(tmp_get(t), cur, sizeof cur);
     if (strcmp(cur, txt) || !pl_written[i]) {
-        tmp_set(t, txt); pl_written[i] = 1;
         /* the rows are clones of the clock's DASText: its Awake (first activation) re-applies _text ("12:34") over ours
-           (runs 54-58: settings rows read "12:34"); keep _text = ours. By name (mpmenu.c): Mac +0x7D0, Windows +0x7D8 */
-        das_text_keep(t, u_str(txt));
+           (runs 54-58: settings rows read "12:34"); tmp_set keeps _text = ours via das_text_keep (by field name) */
+        tmp_set(t, txt); pl_written[i] = 1;
     }
 }
 static void show(Obj o, int v) { if (u_alive(o) && u_go_active_self(u_go(o)) != v) u_go_active(u_go(o), v); }

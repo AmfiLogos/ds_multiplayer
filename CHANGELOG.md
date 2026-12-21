@@ -4,6 +4,11 @@ What changed in each version, newest first. Downloads: the GitHub releases of th
 
 ## Multiplayer (multiplayer)
 
+### 0.1.36 (2026-12-21)
+
+- Windows: added full support for Update 4 main branch build 27498443 (0.4.41) alongside 0.4.29 (build 25846389), including the Windows `27498443` address table (`rva/27498443_win.tsv`), generated Windows view/helper ranges (`det_ranges_win_27498443.tsv`), UCRT math and FMA3 cross-play determinism, split `QuitToTitleSceneRequested..ctor` and `HashHelpers_TypeInfo` slot mapping, and the `WaitUntilGameStabilizes` coroutine filter update.
+- Load Campaign (Mac & Windows): kept `DASText` fields (`_text`, `_fontStyle`, `_fontMaterial`, `_overrideEllipsis`, `_hasInitDefaults`) and `raycastTarget` in sync across deferred `DASText.Awake()` so pooled/hidden multiplayer world rows preserve their blue Multiplayer tag and clickable underlined "Remove Tag" link on Update 4, and switched `ui_game.c` `obj_text` to dynamic `DASText._text` field lookup.
+
 ### 0.1.35 (2026-12-20)
 
 - Update 4 orders: added lockstep capture and replay for Capture, Hatch, Livestock Grow, and Livestock Release orders, and gated `ResearchTaskGenerateRequested` (`Append` / `IgnoreLocksForCheat`) across game builds `25846389` and `27498443`.

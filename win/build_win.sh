@@ -68,17 +68,27 @@ echo "built build/custom-modes.dll (${#CM_SOLO} files)"
 # from DSL_MODJSON, default ~/ds_launcher/loader/modules/multiplayer/mod.json, + platforms.win-x64 with file sha256s)
 M=build/mods/multiplayer; mkdir -p $M
 cp build/multiplayer.dll $M/multiplayer.dll.tmp && mv -f $M/multiplayer.dll.tmp $M/multiplayer.dll
-cp build/det_ranges_win.tsv $M/det_ranges_win.tsv.tmp && mv -f $M/det_ranges_win.tsv.tmp $M/det_ranges_win.tsv
+for dr in build/det_ranges_win*.tsv(N); do
+  cp $dr $M/${dr:t}.tmp && mv -f $M/${dr:t}.tmp $M/${dr:t}
+done
+if [[ -d $DSMP_ROOT/rva ]]; then
+  rvas=($DSMP_ROOT/rva/*_win*.tsv(N))
+  if (( ${#rvas} )); then
+    mkdir -p $M/rva
+    for f in $rvas; do cp $f $M/rva/${f:t}.tmp && mv -f $M/rva/${f:t}.tmp $M/rva/${f:t}; done
+  fi
+fi
 # i18n: the language files (repo lang/*.json) in lang/ beside the dll. Not in mod.json's files list (not hashed: a translation fix
 # never stops players from joining each other)
 if [[ -d $DSMP_ROOT/lang ]]; then mkdir -p $M/lang; for f in $DSMP_ROOT/lang/*.json(N); do cp $f $M/lang/${f:t}.tmp && mv -f $M/lang/${f:t}.tmp $M/lang/${f:t}; done; fi
 python3 - ${DSL_MODJSON:-~/ds_launcher/loader/modules/multiplayer/mod.json} $M <<'PY'
 import hashlib, json, os, sys
 m = json.load(open(sys.argv[1])); d = sys.argv[2]
-files = {f: hashlib.sha256(open(os.path.join(d, f), "rb").read()).hexdigest() for f in ("multiplayer.dll", "det_ranges_win.tsv")}
+top = ["multiplayer.dll"] + sorted(f for f in os.listdir(d) if f.startswith("det_ranges_win") and f.endswith(".tsv"))
+files = {f: hashlib.sha256(open(os.path.join(d, f), "rb").read()).hexdigest() for f in top}
 m.setdefault("platforms", {})["win-x64"] = {"entry": "multiplayer.dll", "files": files}
 json.dump(m, open(os.path.join(d, "mod.json"), "w", encoding="utf-8"), indent=1, ensure_ascii=False)
-print("module folder", d, files["multiplayer.dll"][:16])
+print("module folder", d, files["multiplayer.dll"][:16], f"({len(files)} top files)")
 PY
 M=build/mods/custom-modes; mkdir -p $M
 cp build/custom-modes.dll $M/custom-modes.dll.tmp && mv -f $M/custom-modes.dll.tmp $M/custom-modes.dll
