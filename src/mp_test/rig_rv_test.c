@@ -115,7 +115,31 @@ int main(void) {
     assert(rig_rv_has(0xF70150) && rv(0xF70150) == 0x10D209C);  /* SubUI_SaveFileButton.SetData */
     assert(rig_rv_missing_count() == 0);
 
-    /* 7. Back to reference build clears rig_rv_on and game_build */
+    /* 7. Real Update 4 0.4.42 table (27594528) loads cleanly with all named params & resolved RVAs */
+    assert(rig_rv_load("27594528", "../..") == 0);
+    assert(rig_rv_on == 1);
+    assert(rig_is_ref_build() == 0);
+    assert(strcmp(rig_game_build(), "27594528") == 0);
+    assert(strcmp(rig_rv_ranges_name(), "det_ranges_27594528.tsv") == 0);
+    u = rig_rv_str_param("ga_uuid");
+    assert(u && strcmp(u, "7E9F35FE-88DA-3F24-8F5F-D518638DAD7C") == 0);
+    assert(rig_rv_param("image_end", &v) && v == 0x7034000ULL);
+    assert(rig_rv_param("steam_gate", &v) && v == 0xE23FE0ULL);
+    assert(rig_rv_param("gameover_pred_inverted", &v) && v == 1ULL);
+    assert(rig_rv_has(0x814890) && rv(0x814890) == 0x854778);   /* CampaignSaveLoader.Save */
+    assert(rig_rv_has(0xC0678C) && rv(0xC0678C) == 0xCE7D4C);   /* InteractionRunner.Run */
+    assert(rig_rv_has(0xD74C08) && rv(0xD74C08) == 0xE97758);   /* CampaignLoadingEventHandler.<OnEvent>d__108.MoveNext */
+    assert(rig_rv_has(0xD7709C) && rv(0xD7709C) == 0xE9ABCC);   /* CampaignLoadingEventHandler.<WaitForDefaultTicks>d__110.MoveNext */
+    assert(rig_rv_has(0xD772A0) && rv(0xD772A0) == 0xE9ADD0);   /* CampaignLoadingEventHandler.<WaitUntilGameStabilizes>d__111.MoveNext */
+    assert(rig_rv_has(0xD8DA20) && rv(0xD8DA20) == 0xEB24F0);   /* EntityEventHandler.<>c.<CheckGameOver>b__73_0 */
+    assert(rig_rv_has(0xDCA568) && rv(0xDCA568) == 0xEF18D8);   /* TaskFinishEventHandler.ProduceCraft */
+    assert(rig_rv_has(0xF70150) && rv(0xF70150) == 0x10D5110);  /* SubUI_SaveFileButton.SetData */
+    assert(rig_rv_has(0xFCB300) && rv(0xFCB300) == 0x11130CC);  /* CampaignSaveHelper.SaveAutoSaveFile */
+    assert(rig_rv_has(0xFCCE18) && rv(0xFCCE18) == 0x11150D4);  /* CampaignSaveHelper.<ProcessPendingAutoSave>d__59.MoveNext */
+    assert(rig_rv_has(0xFCD068) && rv(0xFCD068) == 0x11153A4);  /* CampaignSaveHelper.<StartAutoSave>d__62.MoveNext */
+    assert(rig_rv_missing_count() == 0);
+
+    /* 8. Back to reference build clears rig_rv_on and game_build */
     assert(rig_rv_load(RIG_BUILD, NULL) == 0);
     assert(rig_rv_on == 0);
     assert(rig_is_ref_build() == 1);
@@ -124,6 +148,6 @@ int main(void) {
     assert(rig_rv_param("image_end", &v) == 0);
     assert(rig_rv_param("gameover_pred_inverted", &v) == 0);
 
-    puts("PASS rig_rv_test: reference, multi-build table, named params, rig_rv_has, duplicate reject, 27316807 & 27498443 tables, reset");
+    puts("PASS rig_rv_test: reference, multi-build table, named params, rig_rv_has, duplicate reject, 27316807/27498443/27594528 tables, reset");
     return 0;
 }

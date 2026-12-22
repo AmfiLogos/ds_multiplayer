@@ -4,6 +4,7 @@ set -e; cd "${0:A:h}"
 B=${TMPDIR:-/tmp}/ord_test_build; mkdir -p $B
 python3 gen_events.py
 nice -n 19 clang++ -std=c++17 -fsyntax-only -w -I. -I$HOME/ds_skill_truth/dump_27498443 offsets_check.cpp
+[[ -d $HOME/ds_skill_truth/dump_27594528 ]] && nice -n 19 clang++ -std=c++17 -fsyntax-only -w -I. -I$HOME/ds_skill_truth/dump_27594528 offsets_check.cpp
 nice -n 19 clang++ -std=c++17 -fsyntax-only -w -I. -I$HOME/ds_skill_truth/dump_25846389 offsets_manual.cpp
 echo "offsets: all static_asserts hold against il2cpp.h"
 python3 gen_offsets_md.py

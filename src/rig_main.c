@@ -47,6 +47,7 @@ static const RigBuildDesc RIG_BUILDS[] = {
     { RIG_BUILD, RIG_GA_UUID, RIG_CAVE_LO, RIG_CAVE_HI, RIG_SLOT_LO, RIG_SLOT_HI, 0 },
     { "27316807", "C717376C-518E-3DBA-9405-3560978CC671", 0, 0, 0, 0, 0 },
     { "27498443", "73FC0E1E-1523-302E-B031-8DB5DF7695A4", 0, 0, 0, 0, 0 },
+    { "27594528", "7E9F35FE-88DA-3F24-8F5F-D518638DAD7C", 0, 0, 0, 0, 0 },
     /* Add additional Mac builds here: { "<build>", "<arm64 LC_UUID>", 0, 0, 0, 0, 0 }, */
 };
 

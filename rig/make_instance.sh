@@ -3,7 +3,7 @@
 # Copy = APFS clone of the source app; stock GameAssembly + Steam gate patch;
 # own bundle id (prefs separate); LSBackgroundOnly. The source install is only READ.
 # Env:
-#   DSRIG_BUILD          Steam build id (default: 27498443)
+#   DSRIG_BUILD          Steam build id (default: 27594528)
 #   DSRIG_STOCK_APP      source DungeonSettlers.app (default: Steam's live app;
 #                        e.g. ~/DungeonSettlers_Backup_2026-05-13/app_stock_25846389/DungeonSettlers.app)
 #   DSRIG_STEAM_GATE_RVA arm64 RVA of StoreRuntimeHandler.SteamRuntime.get_IsEnabled
@@ -14,7 +14,7 @@
 set -e
 X=$1; [[ $X == [A-J] ]] || { echo "usage: $0 A..J" >&2; exit 1; }
 REPO=${0:A:h:h}
-BUILD=${DSRIG_BUILD:-27498443}
+BUILD=${DSRIG_BUILD:-27594528}
 REAL=${DSRIG_STOCK_APP:-"$HOME/Library/Application Support/Steam/steamapps/common/Dungeon Settlers/DungeonSettlers.app"}
 [[ -d "$REAL" ]] || { echo "stock app not found: $REAL" >&2; exit 1; }
 I=${DSRIG_INST_ROOT:-$REPO/instances}/$X; APP=$I/DungeonSettlers.app; FW=$APP/Contents/Frameworks
