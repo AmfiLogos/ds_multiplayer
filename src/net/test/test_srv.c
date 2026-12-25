@@ -73,7 +73,46 @@ static void test_mail_cap(void) {
     printf("%s mail_cap: guest mail over %u bytes refused at its first fragment; a small one relayed\n", ok ? "PASS" : "FAIL", DSNET_MAIL_MAX);
 }
 
+/* Protocol 3 with a packed save: a guest whose HELLO ends as in 0.1.36 (no caps byte) must get the plain save, or it cannot
+ * join; a guest with CAP_SAVE_Z gets the packed one. Both from the same join point, and the optional lines stay whole. */
+static sconn *hello(dsnet_server *s, int slot, uint8_t uid, int caps) {
+    sconn *c = conn_new(s, slot, -1, ST_NEW); c->local = !slot;
+    uint8_t b[96] = { P_HELLO }, *p = b + 1;
+    p = put16(p, DSNET_PROTO); p = put8(p, !slot); p = put32(p, 0); p = put32(p, (uint32_t)fegetround()); memset(p, uid, 16); p += 16;
+    p = put8(p, 0); p = put8(p, DSNET_MATCH_MODS); p = put8(p, 0); p = put16(p, 0); p = put8(p, DSNET_ROLE_PLAYER);
+    memcpy(p, "guest\0" "13.3\0" "hell@1:aa", 20); p += 20;
+    if (caps) { p = put8(p, 0); p = put8(p, (uint8_t)caps); }
+    feed(s, c, b, (uint32_t)(p - b));
+    return c;
+}
+static uint8_t *sent_blob(sconn *c, dsnet_blob_rx *rx) {   /* the first whole blob in the link's output */
+    memset(rx, 0, sizeof *rx);
+    for (size_t o = 0; o + 4 <= c->link.out_len; o += 4 + get32(c->link.out + o))
+        if (c->link.out[o + 4] == P_BLOB && dsnet_blob_feed(rx, c->link.out + o + 5, get32(c->link.out + o) - 1) == 1) return rx->buf;
+    return NULL;
+}
+static void test_save_per_guest(void) {
+    int ok = 1;
+    enum { N = 900 };                                     /* one fragment */
+    dsnet_server *s = srv_new();
+    sconn *h = hello(s, 0, 1, 0); s->started = 1;
+    sconn *old = hello(s, 1, 2, 0), *new = hello(s, 2, 3, CAP_SAVE_Z);
+    CHECK(h->is_host && old->id == 1 && new->id == 2 && s->jp_pending, "joins: host %d, ids %d %d", h->is_host, old->id, new->id);
+    CHECK(!strcmp(old->opt, "hell@1:aa") && !strcmp(new->opt, "hell@1:aa") && !strcmp(new->release, "13.3") && !strcmp(new->name, "guest"),
+          "HELLO tail: lines '%s' / '%s', release '%s', name '%s'", old->opt, new->opt, new->release, new->name);
+    uint8_t f[1 + BLOB_HDR + N] = { 0 }, *p = f, *save = f + 1 + BLOB_HDR;
+    p = put8(p, P_BLOB); p = put32(p, 1); p = put8(p, BLOB_SAVE); p = put32(p, N); p = put32(p, 0); p = put32(p, 0); p = put32(p, s->jp_seq + 1);
+    for (int i = 0; i < N; i++) save[i] = (uint8_t)"{\"hp\":100},"[i % 11];
+    feed(s, h, f, sizeof f);
+    dsnet_blob_rx a, b; uint8_t *pa = sent_blob(old, &a), *pb = sent_blob(new, &b);
+    CHECK(pa && a.kind == BLOB_SAVE && a.total == N && !memcmp(pa, save, N), "older guest: blob kind %u, %u bytes (want the plain save)", a.kind, a.total);
+    uint32_t n = 0; uint8_t *raw = pb && b.kind == BLOB_SAVE_Z ? dsnet_save_unpack(pb, b.total, &n) : NULL;
+    CHECK(raw && b.total < N && n == N && !memcmp(raw, save, N), "newer guest: blob kind %u, %u bytes (want it packed)", b.kind, b.total);
+    printf("%s save_per_guest: %d-byte save sent plain to a guest without the caps byte, as %u bytes to one with it\n", ok ? "PASS" : "FAIL", N, b.total);
+}
+
 int main(void) {
+    test_save_per_guest();
     test_short_hello();
     test_rules_loading();
     test_mail_cap();

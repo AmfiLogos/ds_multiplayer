@@ -107,10 +107,11 @@ still run after the load.
   restart; its loader counts Hell once that world is open. Older servers stop the release at the extra NUL.
 - dsnet puts its own state (players present, votes, ownership) in front of every save
   (DSNET_SAVE_OVERHEAD = 1706 bytes), so the game's part may be up to 64 MB minus that.
-- A save goes over the wire packed (proto 4): u8 format, u32 raw length, then one zlib stream (level 1) of dsnet's state +
-  the game's part, or the raw bytes when packing does not make them smaller. `save_pack` / `save_unpack` in
-  `dsnet_client.c`; the server passes it on unread. Why: Steam sends at most 256 KB/s to one player (SendRateMin / Max
-  default) and a save is mostly JSON text, 9 to 18 times smaller packed. A damaged save ends the guest's session.
+- Packed save (still proto 3): a guest that can read it says so in the last byte of its HELLO (`CAP_SAVE_Z`). The host's
+  client uploads the save plain; the server packs it once (u32 raw length + one zlib stream, level 1, `dsnet_save_pack` in
+  `dsnet_link.c`) and sends it as `BLOB_SAVE_Z` to those guests, and plain as `BLOB_SAVE` to the others (older builds) or
+  when packing does not make it smaller. Why: Steam sends at most 256 KB/s to one player (SendRateMin / Max default) and
+  a save is mostly JSON text, 9 to 18 times smaller packed. A damaged save ends the guest's session.
 
 ## Known limits / later work
 - All packets go over one reliable stream (TCP or socketpair). Steam P2P: implement `dsnet_transport`

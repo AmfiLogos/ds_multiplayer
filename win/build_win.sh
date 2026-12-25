@@ -29,7 +29,7 @@ echo "inline audit: no new inlined hook"
 S=${DSMP_SRC:-$DSMP_ROOT/src}   # DSMP_SRC: build from a frozen snapshot (release)
 export DSMP_SRC=$S
 MH=third_party/minhook
-ZL=third_party/zlib    # inflate (pvp_wiki.c builder links, the join save) + deflate (the join save, dsnet_client.c): zlib 1.3.1 from the local Unity il2cpp sources
+ZL=third_party/zlib    # inflate (pvp_wiki.c builder links, the join save) + deflate (the join save, dsnet_link.c): zlib 1.3.1 from the local Unity il2cpp sources
 CINC=(-I$C); CEMB=(--embed-dir=$C)                               # every custom/ folder (fe, pvp, units, home, fights/tinf ...)
 for d in $C/**/*(/N); do [[ ${d:t} == test || $d == */test/* ]] || { CINC+=(-I$d); CEMB+=(--embed-dir=$d); }; done
 INC=(-Ibuild/gen_inc -Iport/posix -Iport -Imath -I$S/ord_test -I$S/net/steam -I$S -I$S/net -I$DSMP_ROOT/sdk -I$MH/include -I$ZL)
