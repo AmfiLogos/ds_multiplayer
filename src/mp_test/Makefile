@@ -29,7 +29,24 @@ build/rig_rv_test: rig_rv_test.c ../rig_rv.c ../rig.h
 rv: build/rig_rv_test
 	./build/rig_rv_test
 
+build/test_sec_fe: test_sec_fe.c ../fe_game.c ../fe_save.c ../fe_json.c ../rig_sock.c ../ds_i18n.c
+	@mkdir -p build
+	nice -n 19 $(CC) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -I.. -I../net -I../../sdk test_sec_fe.c ../fe_save.c ../fe_json.c ../rig_sock.c ../ds_i18n.c -lpthread -o $@
+
+build/test_sec_report: test_sec_report.c ../mp_report.h
+	@mkdir -p build
+	nice -n 19 $(CC) -O1 -g -Wall -fsanitize=address,undefined -I.. test_sec_report.c -o $@
+
+build/test_sec_pvp: test_sec_pvp.c ../pvp_units.c ../fe_save.c ../fe_json.c ../rig_sock.c ../ds_i18n.c
+	@mkdir -p build
+	nice -n 19 $(CC) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -I.. -I../net -I../../sdk test_sec_pvp.c ../fe_save.c ../fe_json.c ../rig_sock.c ../ds_i18n.c -lpthread -o $@
+
+sec: build/test_sec_fe build/test_sec_report build/test_sec_pvp
+	./build/test_sec_fe
+	./build/test_sec_report
+	./build/test_sec_pvp
+
 clean:
 	rm -rf build
 
-.PHONY: all test owners rv clean
+.PHONY: all test owners rv sec clean

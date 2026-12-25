@@ -41,6 +41,7 @@ typedef struct ord_item_api {
     int  (*may_order)(const uint8_t unit[16], int player);   /* lan_v9: dsnet_may_order (own, lent, admin, host's temp control) */
 } ord_item_api;
 void ord_set_item_api(const ord_item_api *a);
+void ord_clear_pickups(void);                 /* clear pick-up designation areas on load / session end */
 
 /* status for c_status / logs */
 typedef struct ord_stats {

@@ -575,9 +575,24 @@ static int filtered_out;
  * the designating player's units may take them: the replay records the area (every peer), and
  * TaskAssignableHelper.IsAvailable refuses PickUp tasks (TaskType 101) whose item lies in an area of another
  * player. Areas are kept in memory only (a reload makes old designations free for everyone). */
+uint32_t rig_det_load_gen(void) __attribute__((weak_import));
 static struct { int map, x0, y0, x1, y1, player; } pk_area[64];
 static int pk_next, pk_n;
+static uint32_t pk_load_gen;
+static Obj pk_last_unit, pk_last_group;
+void ord_clear_pickups(void) {
+    pk_next = 0; pk_n = 0;
+    pk_last_unit = NULL; pk_last_group = NULL;
+    memset(pk_area, 0, sizeof pk_area);
+    if (rig_det_load_gen) pk_load_gen = rig_det_load_gen();
+}
+static void pickup_sync_gen(void) {
+    if (!rig_det_load_gen) return;
+    uint32_t g = rig_det_load_gen();
+    if (g != pk_load_gen) { pk_next = 0; pk_n = 0; pk_last_unit = NULL; pk_last_group = NULL; memset(pk_area, 0, sizeof pk_area); pk_load_gen = g; }
+}
 static void pickup_area_add(int map, int x0, int y0, int x1, int y1, int player) {
+    pickup_sync_gen();
     if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
     if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
     pk_area[pk_next].map = map; pk_area[pk_next].x0 = x0; pk_area[pk_next].y0 = y0;
@@ -604,6 +619,7 @@ static int entity_cell(int map, const Guid *g, int *x, int *y) {   /* EntityData
 }
 static bool h_task_available(Obj self, Obj group, Obj unit, void *mi) {
     bool r = o_task_available(self, group, unit, mi);
+    pickup_sync_gen();
     if (!r || !pk_n || !group || !item_api.unit_owner) return r;
     Obj tasks = ATF(group, "Refactor.Task", "TaskGroup", "<Tasks>k__BackingField", 0x38, Obj); Obj items = tasks ? AT(tasks, 0x10, Obj) : NULL;
     Obj t0 = (items && AT(tasks, 0x18, int32_t) > 0) ? *(Obj *)((char *)items + 0x20) : NULL;
@@ -612,11 +628,10 @@ static bool h_task_available(Obj self, Obj group, Obj unit, void *mi) {
     if (!entity_cell(map, &g, &x, &y)) return r;
     int owner = pickup_owner_at(map, x, y);
     if (owner < 0 || may_command_q(unit, owner, 1)) return r;      /* control (the borrower of a lent unit), not ownership */
-    static Obj last_unit, last_group;
-    if (unit != last_unit || group != last_group) {
+    if (unit != pk_last_unit || group != pk_last_group) {
         ord_guid ug; char a[40], b[40]; g_ent_guid(unit, &ug); Guid u; memcpy(&u, &ug, 16); guid_str(u, a); guid_str(g, b);
         rig_log("ord: pick-up of item %s refused for unit %s (designated by player %d)", b, a, owner);
-        last_unit = unit; last_group = group;
+        pk_last_unit = unit; pk_last_group = group;
     }
     return false;
 }

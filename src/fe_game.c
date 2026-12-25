@@ -50,8 +50,8 @@ static int write_json(const char *path, const jv *v) {
     size_t n; char *s = jdump(v, 1, &n);
     char tmp[1600]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "wb"); if (!f) { free(s); return -1; }
-    size_t w = fwrite(s, 1, n, f); fclose(f); free(s);
-    return w == n ? rename(tmp, path) : -1;
+    size_t w = fwrite(s, 1, n, f); int bad = (w != n) || fclose(f) != 0; free(s);
+    return bad ? -1 : rename(tmp, path);
 }
 static jv *read_json(const char *path) { char e[200]; return jload(path, e, sizeof e); }
 static int copy_file(const char *a, const char *b) {
@@ -83,12 +83,42 @@ static int backup_folder(const char *dir, char *out, size_t on) {
     return bad ? -1 : n;
 }
 static void hex_of(const uint8_t *u, char o[33]) { for (int i = 0; i < 16; i++) snprintf(o + 2 * i, 3, "%02x", u[i]); }
+static int is_hex32(const char *s) {
+    if (!s) return 0;
+    for (int i = 0; i < 32; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return 0;
+    }
+    return s[32] == 0;
+}
+static int is_hex32_jv(const jv *v) { return v && v->t == JN_STR && v->n == 32 && v->s && is_hex32(v->s); }
+static jv *jstrv_esc(const char *s) {
+    Buf b = { 0 };
+    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+        if (*p == '"' || *p == '\\') bput(&b, "\\%c", *p);
+        else if (*p < 0x20) bput(&b, "\\u%04x", *p);
+        else bput(&b, "%c", *p);
+    }
+    jv *v = jstrv(b.p ? b.p : ""); free(b.p); return v;
+}
 static int unhex(const char *s, uint8_t u[16]) {
-    if (!s || strlen(s) != 32) return -1;
+    if (!is_hex32(s)) return -1;
     for (int i = 0; i < 16; i++) { unsigned v; if (sscanf(s + 2 * i, "%2x", &v) != 1) return -1; u[i] = (uint8_t)v; }
     return 0;
 }
-static int guid_bytes(const char *s, uint8_t g[16]) { Guid x; if (!guid_parse(s, &x)) return -1; memcpy(g, &x, 16); return 0; }
+static int guid_bytes(const char *s, uint8_t g[16]) { Guid x; if (!s || !guid_parse(s, &x)) return -1; memcpy(g, &x, 16); return 0; }
+static int fe_entry_valid(const jv *e) {
+    if (!jis(e, JN_OBJ)) return 0;
+    jv *m = jget(e, "manifest"), *cl = jget(e, "closure");
+    if (!jis(m, JN_OBJ) || !jis(cl, JN_OBJ)) return 0;
+    jv *ug = jget(m, "unit_guid"), *cu = jget(cl, "unit");
+    if (!jis(ug, JN_STR) || !jis(cu, JN_OBJ)) return 0;
+    uint8_t tmp[16]; if (guid_bytes(ug->s, tmp)) return 0;
+    jv *cug = jget(cu, "guid");
+    if (!jis(cug, JN_STR) || !jstreq(cug, ug->s)) return 0;
+    if (!jis(jget(cu, "components"), JN_ARR)) return 0;
+    return 1;
+}
 static dsnet_client *cli(void) { mp_session *s = mp_game_session(); return s ? mp_client(s) : NULL; }
 static int my_uid_hex(char o[33]) { uint8_t u[16]; dsnet_client *c = cli(); if (!c || dsnet_my_uid(c, u)) return -1; hex_of(u, o); return 0; }
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -120,8 +150,11 @@ static void host_take_entries(const char *uid_hex, jv *entries) {
         if (jstreq(jpath(recv_entries->v[i], "manifest.player_uid"), uid_hex)) jarr_del(recv_entries, i); else i++;
     }
     for (size_t i = 0; i < entries->cnt; i++) {
+        if (!fe_entry_valid(entries->v[i])) continue;
         jv *e = jcopy(entries->v[i]);
-        jset(jget(e, "manifest"), "player_uid", jstrv(uid_hex));                    /* the server-stamped sender, not his claim */
+        jv *m = jget(e, "manifest");
+        if (!jis(m, JN_OBJ)) { jfree(e); continue; }
+        jset(m, "player_uid", jstrv(uid_hex));                                      /* the server-stamped sender, not his claim */
         jpush(recv_entries, e);
     }
 }
@@ -132,9 +165,11 @@ static char *send_entries(jv *entries, const char *const *files, const char *me,
     Buf b = { 0 }; dsnet_client *c = cli();
     char dir[1300]; fe_path(dir, sizeof dir, "exports"); mkdirs(dir);
     for (size_t i = 0; i < entries->cnt; i++) {
+        jv *eid = jpath(entries->v[i], "manifest.export_id");
+        if (!is_hex32_jv(eid)) continue;
         jv *keep = jcopy(entries->v[i]);
-        if (files && files[i]) jset(keep, "source_file", jstrv(files[i]));     /* raw path: test paths have no quotes */
-        char p[1500]; snprintf(p, sizeof p, "%s/%s.json", dir, jget(jget(entries->v[i], "manifest"), "export_id")->s);
+        if (files && files[i]) jset(keep, "source_file", jstrv_esc(files[i]));
+        char p[1500]; snprintf(p, sizeof p, "%s/%s.json", dir, eid->s);
         write_json(p, keep); jfree(keep);
     }
     int rc = 0; size_t sz = 0;
@@ -230,18 +265,22 @@ static char *cmd_start(const char *line) {
     unhex(rid, q); q += 16;
     uint8_t *nu_at = q; q += 2; int nu = 0, ni = 0;
     for (size_t i = 0; i < recv_entries->cnt; i++) {
-        jv *m = jget(recv_entries->v[i], "manifest");
-        uint8_t uid[16]; unhex(jget(m, "player_uid")->s, uid);
-        if (guid_bytes(jget(maps->v[i], jget(m, "unit_guid")->s)->s, q)) continue;
+        jv *m = jget(recv_entries->v[i], "manifest"), *pu = jget(m, "player_uid"), *ug = jget(m, "unit_guid");
+        if (!jis(m, JN_OBJ) || !jis(pu, JN_STR) || !jis(ug, JN_STR) || i >= maps->cnt || !jis(maps->v[i], JN_OBJ)) continue;
+        uint8_t uid[16]; if (unhex(pu->s, uid)) continue;
+        jv *mg = jget(maps->v[i], ug->s);
+        if (!jis(mg, JN_STR) || guid_bytes(mg->s, q)) continue;
         memcpy(q + 16, uid, 16); q += 32; nu++;
     }
     uint8_t *ni_at = q; q += 2;
     for (size_t i = 0; i < recv_entries->cnt; i++) {
-        jv *m = jget(recv_entries->v[i], "manifest"), *mp = maps->v[i];
-        uint8_t uid[16]; unhex(jget(m, "player_uid")->s, uid);
+        jv *m = jget(recv_entries->v[i], "manifest"), *pu = jget(m, "player_uid"), *ug = jget(m, "unit_guid");
+        if (!jis(m, JN_OBJ) || !jis(pu, JN_STR) || !jis(ug, JN_STR) || i >= maps->cnt || !jis(maps->v[i], JN_OBJ)) continue;
+        jv *mp = maps->v[i];
+        uint8_t uid[16]; if (unhex(pu->s, uid)) continue;
         for (size_t k = 0; k < mp->cnt; k++) {
-            if (!strcmp(mp->k[k], jget(m, "unit_guid")->s)) continue;
-            if (guid_bytes(mp->v[k]->s, q)) continue;
+            if (!strcmp(mp->k[k], ug->s)) continue;
+            if (!jis(mp->v[k], JN_STR) || guid_bytes(mp->v[k]->s, q)) continue;
             memcpy(q + 16, uid, 16); q += 32; ni++;
         }
     }
@@ -433,8 +472,11 @@ static jv *my_manifests(void) {
         if (!strstr(e->d_name, ".json")) continue;
         char p[1500]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
         jv *x = read_json(p); if (!x) continue;
-        jv *man = jcopy(jget(x, "manifest")); if (jget(x, "source_file")) jset(man, "source_file", jcopy(jget(x, "source_file")));
-        jset(m, jget(man, "export_id")->s, man); jfree(x);
+        jv *man = jcopy(jget(x, "manifest"));
+        jv *eid = jget(man, "export_id");
+        if (!jis(man, JN_OBJ) || !is_hex32_jv(eid)) { jfree(man); jfree(x); continue; }
+        if (jget(x, "source_file")) jset(man, "source_file", jcopy(jget(x, "source_file")));
+        jset(m, eid->s, man); jfree(x);
     }
     if (d) closedir(d);
     return m;
@@ -442,16 +484,23 @@ static jv *my_manifests(void) {
 static void on_result(const uint8_t from[16], const uint8_t *data, size_t len) {
     char err[200]; jv *res = jparse((const char *)data, len, err, sizeof err);
     if (!res || !fe_result_hash_ok(res)) { say("results refused: damaged"); jfree(res); return; }
-    jv *mans = my_manifests(), *u = jget(res, "units"); int mine = 1;
-    for (size_t i = 0; u && i < u->cnt; i++) if (!jget(mans, jget(u->v[i], "export_id")->s)) mine = 0;
+    jv *ridv = jget(res, "run_id");
+    if (!is_hex32_jv(ridv)) { say("results refused: bad run id"); jfree(res); return; }
+    const char *rid = ridv->s;
+    jv *mans = my_manifests(), *u = jget(res, "units");
+    int mine = jis(u, JN_ARR) && u->cnt > 0;
+    for (size_t i = 0; mine && i < u->cnt; i++) {
+        jv *eid = jget(u->v[i], "export_id");
+        if (!is_hex32_jv(eid) || !jget(mans, eid->s)) mine = 0;
+    }
     jfree(mans);
     if (!mine) { say("These results are not for your units."); jfree(res); return; }
     char dir[1300], p[1500]; fe_path(dir, sizeof dir, "results"); mkdirs(dir);
-    snprintf(p, sizeof p, "%s/%s.json", dir, jget(res, "run_id")->s);
-    write_json(p, res);
+    snprintf(p, sizeof p, "%s/%s.json", dir, rid);
+    if (write_json(p, res)) { say("results of run %.8s could not be saved", rid); jfree(res); return; }
     dsnet_client *c = cli();
-    if (c) dsnet_mail_send(c, from, FE_M_RESULT_ACK, jget(res, "run_id")->s, strlen(jget(res, "run_id")->s));
-    say("results of run %.8s received (%zu unit(s))", jget(res, "run_id")->s, u ? u->cnt : 0);
+    if (c) dsnet_mail_send(c, from, FE_M_RESULT_ACK, rid, 32);
+    say("results of run %.8s received (%zu unit(s))", rid, u->cnt);
     jfree(res);
 }
 /* the protected originals: CampaignSaveLoader.Delete never removes them (iron-mode autosave after loading an applied save) */
@@ -490,19 +539,25 @@ static char *newest_with_campaign(const char *dir, const char *cg) {
 }
 static char *cmd_apply(const char *line) {
     Buf b = { 0 }; char rid[64] = "", err[600], target[1024] = "";
-    if (!jstr(line, "run", rid, sizeof rid)) { bput(&b, "{\"ok\":false,\"error\":\"need run\"}"); return b.p; }
+    if (!jstr(line, "run", rid, sizeof rid) || !is_hex32(rid)) { bput(&b, "{\"ok\":false,\"error\":\"need run\"}"); return b.p; }
     jstr(line, "target", target, sizeof target);
     char p[1500], sub[200]; snprintf(sub, sizeof sub, "results/%s.json", rid); fe_path(p, sizeof p, sub);
     jv *res = read_json(p);
     if (!res) { bput(&b, "{\"ok\":false,\"error\":\"no results for this run\"}"); return b.p; }
     jv *mans = my_manifests(), *u = jget(res, "units");
     const char *cg = NULL, *src = NULL; int mine = 0, custom = 0;
-    for (size_t i = 0; u && i < u->cnt; i++) {
-        jv *m = jget(mans, jget(u->v[i], "export_id")->s);
+    for (size_t i = 0; jis(u, JN_ARR) && i < u->cnt; i++) {
+        jv *eid = jget(u->v[i], "export_id");
+        if (!is_hex32_jv(eid)) continue;
+        jv *m = jget(mans, eid->s);
         if (!m) continue;
         mine++;
         if (fe_manifest_custom(m)) { custom++; continue; }        /* owner rule: never the home of a custom unit */
-        if (!cg) { cg = jget(m, "home_campaign_guid")->s; src = jget(m, "source_file") ? jget(m, "source_file")->s : NULL; }
+        if (!cg) {
+            jv *hcg = jget(m, "home_campaign_guid"), *sf = jget(m, "source_file");
+            if (jis(hcg, JN_STR)) cg = hcg->s;
+            if (jis(sf, JN_STR)) src = sf->s;
+        }
     }
     /* every unit is a My Units / wiki copy: refused BEFORE the backup and the home lookup (nothing to bring home) */
     if (mine && custom == mine) { say("apply refused: %s", FE_CUSTOM_REFUSE); jfree(res); jfree(mans); bput(&b, "{\"ok\":false,\"error\":"); bstr(&b, FE_CUSTOM_REFUSE); bput(&b, "}"); return b.p; }
@@ -513,7 +568,12 @@ static char *cmd_apply(const char *line) {
     if (!home_p) { jfree(res); jfree(mans); bput(&b, "{\"ok\":false,\"error\":\"the home save is gone\"}"); return b.p; }
     /* F6: backup of the whole Saves folder FIRST (and the source's folder when it is elsewhere) */
     char bk[1300]; int nb = backup_folder(saves, bk, sizeof bk);
-    char srcdir[1200]; snprintf(srcdir, sizeof srcdir, "%s", home_p); char *sl = strrchr(srcdir, '/'); if (sl) *sl = 0;
+    char srcdir[1200]; snprintf(srcdir, sizeof srcdir, "%s", home_p);
+    char *sl = strrchr(srcdir, '/');
+#ifdef _WIN32
+    char *bs = strrchr(srcdir, '\\'); if (bs && (!sl || bs > sl)) sl = bs;
+#endif
+    if (sl) *sl = 0;
     int nb2 = 0; char bk2[1300] = "";
     if (strcmp(srcdir, saves)) nb2 = backup_folder(srcdir, bk2, sizeof bk2);
     if (nb < 0 || nb2 < 0) { free(home_p); jfree(res); jfree(mans); bput(&b, "{\"ok\":false,\"error\":\"backup failed: nothing applied\"}"); return b.p; }
@@ -550,8 +610,10 @@ static char *mode_json(void) {
                           host_mode.on, host_mode.death, host_mode.xp, host_mode.loot, host_mode.units, host_mode.recruit, host_mode.version, host_mode.host);
     jv *cnt = jobj();
     for (size_t i = 0; recv_entries && i < recv_entries->cnt; i++) {
-        const char *u = jpath(recv_entries->v[i], "manifest.player_uid")->s; jv *x = jget(cnt, u);
-        jset(cnt, u, jnum_i(x ? (long long)jnumv(x) + 1 : 1));
+        jv *uv = jpath(recv_entries->v[i], "manifest.player_uid");
+        if (!jis(uv, JN_STR) || !uv->n) continue;
+        jv *x = jget(cnt, uv->s);
+        jset(cnt, uv->s, jnum_i(x ? (long long)jnumv(x) + 1 : 1));
     }
     for (size_t i = 0; i < cnt->cnt && o < sizeof b - 60; i++) o += (size_t)snprintf(b + o, sizeof b - o, "%s\"%s\":%s", i ? "," : "", cnt->k[i], cnt->v[i]->s);
     jfree(cnt);
@@ -621,12 +683,20 @@ static int read_header(const char *p, fe_save_info *si) {
 }
 static const char *game_saves_dir(char *b, size_t n) {
     const char *e = getenv("DSRIG_FE_GAME_SAVES");                /* tests: a folder of copies; never the real one */
-    if (e) { snprintf(b, n, "%s", e); return b; }
-    if (getenv("DSRIG_BATCH") || getenv("DSRIG_HIDEWIN") || getenv("DSMP_TEST")) return NULL;
-    const char *g = getenv("DSML_GAME_SAVES");                    /* the normal game's Saves folder, set by both starters (Mac + Windows) */
-    if (g && *g) { snprintf(b, n, "%s", g); return b; }
-    const char *home = getenv("HOME"); if (!home) return NULL;
-    snprintf(b, n, "%s/Library/Application Support/CanOpener/Dungeon Settlers/Saves", home); return b;
+    if (e) { snprintf(b, n, "%s", e); }
+    else if (getenv("DSRIG_BATCH") || getenv("DSRIG_HIDEWIN") || getenv("DSMP_TEST")) return NULL;
+    else {
+        const char *g = getenv("DSML_GAME_SAVES");                /* the normal game's Saves folder, set by both starters (Mac + Windows) */
+        if (g && *g) snprintf(b, n, "%s", g);
+        else {
+            const char *home = getenv("HOME"); if (!home) return NULL;
+            snprintf(b, n, "%s/Library/Application Support/CanOpener/Dungeon Settlers/Saves", home);
+        }
+    }
+#ifdef _WIN32
+    for (char *p = b; *p; p++) if (*p == '\\') *p = '/';
+#endif
+    return b;
 }
 const char *fe_game_saves_dir(char *b, size_t n) { return game_saves_dir(b, n); }   /* mpmenu.c: the single-player copy */
 int fe_list_saves(fe_save_info *out, int max) {
@@ -672,10 +742,11 @@ int fe_list_units(const char *path, fe_unit_info *out, int max) {
     jfree(s); return n;
 }
 int fe_bring_units(const char *path, const char (*guids)[40], int n, char *err, size_t errn) {
-    char line[2600]; size_t o = (size_t)snprintf(line, sizeof line, "{\"cmd\":\"fe_bring\",\"file\":\"%s\",\"guids\":\"", path);
-    for (int i = 0; i < n && o < sizeof line - 50; i++) o += (size_t)snprintf(line + o, sizeof line - o, "%s%s", i ? "," : "", guids[i]);
-    snprintf(line + o, sizeof line - o, "\"}");
-    char *r = cmd_bring(line); int ok = r && strstr(r, "\"ok\":true");
+    Buf b = { 0 };
+    bput(&b, "{\"cmd\":\"fe_bring\",\"file\":"); bstr(&b, path ? path : ""); bput(&b, ",\"guids\":\"");
+    for (int i = 0; i < n; i++) bput(&b, "%s%s", i ? "," : "", guids[i]);
+    bput(&b, "\"}");
+    char *r = cmd_bring(b.p); free(b.p); int ok = r && strstr(r, "\"ok\":true");
     if (!ok) snprintf(err, errn, "%s", r && strstr(r, "error") ? TR("Could not bring these units: the save could not be read.") : TR("Could not bring these units."));
     free(r); return ok ? 0 : -1;
 }
@@ -703,11 +774,14 @@ int fe_list_results(fe_result_info *out, int max) {
     return n;
 }
 int fe_result_rows(const char *run, fe_res_row *rows, int max, fe_res_item *items, int imax, int *nitems, fe_mode_info *rules) {
+    if (!is_hex32(run)) return -1;
     char p[1500], sub[200]; snprintf(sub, sizeof sub, "results/%s.json", run); fe_path(p, sizeof p, sub);
     jv *r = read_json(p); if (!r) return -1;
     jv *mans = my_manifests(), *u = jget(r, "units"); int n = 0;
-    for (size_t i = 0; u && i < u->cnt && n < max; i++) {
-        jv *x = u->v[i], *m = jget(mans, jget(x, "export_id")->s); fe_res_row *w = &rows[n++]; memset(w, 0, sizeof *w);
+    for (size_t i = 0; jis(u, JN_ARR) && i < u->cnt && n < max; i++) {
+        jv *x = u->v[i], *eid = jget(x, "export_id");
+        if (!is_hex32_jv(eid)) continue;
+        jv *m = jget(mans, eid->s); fe_res_row *w = &rows[n++]; memset(w, 0, sizeof *w);
         snprintf(w->name_key, sizeof w->name_key, "%s", m && jget(m, "name_key") ? jget(m, "name_key")->s : "");
         w->lv0 = jnumv(jget(m, "level")); w->exp0 = jnumv(jget(m, "exp"));
         w->dead = jstreq(jget(x, "status"), "dead"); w->from_snapshot = jget(x, "from_snapshot") != NULL;
@@ -726,10 +800,20 @@ int fe_result_rows(const char *run, fe_res_row *rows, int max, fe_res_item *item
     return n;
 }
 int fe_result_targets(const char *run, fe_save_info *out, int max) {
+    if (!is_hex32(run)) return 0;
     char p[1500], sub[200]; snprintf(sub, sizeof sub, "results/%s.json", run); fe_path(p, sizeof p, sub);
     jv *r = read_json(p), *mans = my_manifests(); char cg[64] = ""; char src[1024] = "";
     jv *u = jget(r, "units");
-    for (size_t i = 0; u && i < u->cnt && !cg[0]; i++) { jv *m = jget(mans, jget(u->v[i], "export_id")->s); if (m && !fe_manifest_custom(m)) { snprintf(cg, sizeof cg, "%s", jget(m, "home_campaign_guid")->s); if (jget(m, "source_file")) snprintf(src, sizeof src, "%s", jget(m, "source_file")->s); } }
+    for (size_t i = 0; jis(u, JN_ARR) && i < u->cnt && !cg[0]; i++) {
+        jv *eid = jget(u->v[i], "export_id");
+        if (!is_hex32_jv(eid)) continue;
+        jv *m = jget(mans, eid->s);
+        if (m && !fe_manifest_custom(m)) {
+            jv *hcg = jget(m, "home_campaign_guid"), *sf = jget(m, "source_file");
+            if (jis(hcg, JN_STR)) snprintf(cg, sizeof cg, "%s", hcg->s);
+            if (jis(sf, JN_STR)) snprintf(src, sizeof src, "%s", sf->s);
+        }
+    }
     jfree(r); jfree(mans);
     fe_save_info all[64]; int na = fe_list_saves(all, 64), n = 0;
     for (int i = 0; i < na && n < max; i++) {
@@ -740,14 +824,17 @@ int fe_result_targets(const char *run, fe_save_info *out, int max) {
     return n;
 }
 int fe_apply_run(const char *run, const char *target, int choice, char *out_file, size_t on, char *err, size_t errn) {
-    char line[1600], chp[1300] = "";
+    char chp[1300] = "";
     if (choice) {                                                 /* one choice for every unit that changed at home */
         jv *mans = my_manifests(), *ch = jobj();
         for (size_t i = 0; i < mans->cnt; i++) jset(ch, mans->k[i], jstrv(choice == 1 ? "expedition" : "home"));
         fe_path(chp, sizeof chp, "choices.json"); write_json(chp, ch); jfree(ch); jfree(mans);
     }
-    snprintf(line, sizeof line, "{\"cmd\":\"fe_apply\",\"run\":\"%s\",\"target\":\"%s\",\"choices\":\"%s\"}", run, target ? target : "", chp);
-    char *r = cmd_apply(line); int ok = r && strstr(r, "\"ok\":true");
+    Buf b = { 0 };
+    bput(&b, "{\"cmd\":\"fe_apply\",\"run\":"); bstr(&b, run ? run : "");
+    bput(&b, ",\"target\":"); bstr(&b, target ? target : "");
+    bput(&b, ",\"choices\":"); bstr(&b, chp); bput(&b, "}");
+    char *r = cmd_apply(b.p); free(b.p); int ok = r && strstr(r, "\"ok\":true");
     if (ok) { char e[200]; jv *j = jparse(r, strlen(r), e, sizeof e); snprintf(out_file, on, "%s", j && jget(j, "file") ? jget(j, "file")->s : ""); jfree(j); free(r); return 0; }
     char e[200]; jv *j = r ? jparse(r, strlen(r), e, sizeof e) : NULL; const char *m = j && jget(j, "error") ? jget(j, "error")->s : "The results could not be applied.";
     snprintf(err, errn, "%s", m); int conflict = strstr(m, "choose per unit") != NULL;
@@ -764,7 +851,9 @@ void fe_poll(void) {
         if (kind == FE_M_UNITS && dsnet_is_host(c)) {
             char err[200]; jv *m = jparse((const char *)data, len, err, sizeof err), *e = jget(m, "entries");
             char ack[120];
-            if (jis(e, JN_ARR)) { host_take_entries(uh, e); snprintf(ack, sizeof ack, "{\"ok\":1,\"n\":%zu}", e->cnt); say("%zu unit(s) received from %.8s", e->cnt, uh); }
+            int ok_e = jis(e, JN_ARR);
+            for (size_t i = 0; ok_e && i < e->cnt; i++) if (!fe_entry_valid(e->v[i])) ok_e = 0;
+            if (ok_e) { host_take_entries(uh, e); snprintf(ack, sizeof ack, "{\"ok\":1,\"n\":%zu}", e->cnt); say("%zu unit(s) received from %.8s", e->cnt, uh); }
             else snprintf(ack, sizeof ack, "{\"ok\":0,\"error\":\"bad data\"}");
             dsnet_mail_send(c, from, FE_M_UNITS_ACK, ack, strlen(ack));
             jfree(m);
@@ -774,10 +863,13 @@ void fe_poll(void) {
             if (first) rig_log("fe: host mode received (%zu bytes, parse %s)", len, mode_rx ? "ok" : e2); }
         else if (kind == FE_M_RESULT) on_result(from, data, len);
         else if (kind == FE_M_RESULT_ACK && dsnet_is_host(c) && run_m) {
-            char p[1500], q[1500], sub[300];
-            snprintf(sub, sizeof sub, "runs/%.*s/results/%s.json", (int)(len < 40 ? len : 40), (const char *)data, uh);
-            fe_path(p, sizeof p, sub); snprintf(q, sizeof q, "%s.delivered", p);
-            rename(p, q); say("results delivered to %.8s", uh);
+            char rid[33];
+            if (len == 32 && (memcpy(rid, data, 32), rid[32] = 0, is_hex32(rid))) {
+                char p[1500], q[1500], sub[300];
+                snprintf(sub, sizeof sub, "runs/%s/results/%s.json", rid, uh);
+                fe_path(p, sizeof p, sub); snprintf(q, sizeof q, "%s.delivered", p);
+                rename(p, q); say("results delivered to %.8s", uh);
+            } else say("results ack refused: bad run id from %.8s", uh);
         }
         else if (pvp_mail_take) pvp_mail_take(c, from, kind, data, len);   /* PvP's kinds (11-16): one reader of the mailbox */
         free(data);

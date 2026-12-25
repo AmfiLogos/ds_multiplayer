@@ -787,10 +787,18 @@ static int freeze_order(mp_session *s, int player, const uint8_t guid[16], const
 }
 int pvp_freeze_now(void) { return (freeze_at >= 0 && tick() >= freeze_at) || pvp_planning(&g) || pvp_ending(&g) || pvp_vote_open(&g); }   /* + M5 planning pause, E9 round result screen, E4 fight vote */
 static mp_session *reg_sess;
+static unsigned reg_gen;
+unsigned mp_game_session_gen(void) __attribute__((weak_import));
+void pvp_units_session_check(void);
+static void pvp_session_reset_vars(void);
 static void session_check(void) {
     mp_session *s = sess();
-    if (s == reg_sess) return;
-    reg_sess = s; pvp_init(&g); freeze_at = -1;
+    unsigned gen = mp_game_session_gen ? mp_game_session_gen() : 0;
+    if (s == reg_sess && (!s || gen == reg_gen)) return;
+    reg_sess = s; reg_gen = gen;
+    pvp_init(&g); freeze_at = -1;
+    pvp_session_reset_vars();
+    pvp_units_session_check();
     if (s) { mp_set_order_handler(s, PVP_ORDER_TYPE, pvp_order); mp_set_order_handler(s, PVP_FREEZE_TYPE, freeze_order); }
 }
 static int send_cmd(const uint8_t *p, size_t n) {
@@ -1150,22 +1158,48 @@ static void center(const char *fmt, ...) { va_list ap; va_start(ap, fmt); center
 static void center_hold(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   /* shown while the planning pause lasts */
 static void center_hold(const char *fmt, ...) { va_list ap; va_start(ap, fmt); center_v(1, fmt, ap); va_end(ap); }
 /* local messages from the shared state (every peer shows the same ones at the same step) */
+static struct {
+    uint32_t seen_match, seen_round, seen_fight, seen_plans, seen_ctf, seen_prep, was_match;
+    int seen_reset, seen_cd, was_open;
+} msg_st = { .seen_cd = -1 };
+static int64_t auto_ok_since = -1;
+static void pvp_session_reset_vars(void) {
+    world_locked = 0;
+    snap_free(&snap_world);
+    snap_free(&snap_arena);
+    arena_snap_match = -1;
+    resync_key = -1;
+    n_resync = 0;
+    n_override = 0;
+    rules_saved = -1;
+    plan_seen = 0; plan_t0 = 0;
+    end_seen = 0; end_t0 = 0;
+    auto_start_match = -1;
+    auto_ok_since = -1;
+    memset(&after_units, 0, sizeof after_units); after_units.ok_since = -1;
+    match_gen = -1; rebring_step = 0;
+    memset(&last_setup, 0, sizeof last_setup);
+    memset(&msg_st, 0, sizeof msg_st); msg_st.seen_cd = -1;
+    ctf_seq = 0; memset(n_ctf_ev, 0, sizeof n_ctf_ev);
+    ctf_last_kind = 0; ctf_last_team = 0; ctf_last_unit = 0;
+    nportal = 0; n_banner = 0; n_markers = 0;
+    arena_rc = 1; last_rc = 1;
+}
 static void messages_frame(void) {
-    static uint32_t seen_match, seen_round, seen_fight, seen_plans, seen_ctf, seen_prep; static int seen_reset, seen_cd = -1;
     if (pvp_active(&g)) {
-        if (g.matches != seen_match) { seen_match = g.matches; seen_round = 0; seen_fight = 0; seen_reset = 0; seen_plans = g.plans; seen_ctf = ctf_seq; }
-        if (g.round != seen_round) { seen_round = g.round; seen_fight = 0; seen_cd = -1; seen_reset = 0; }
+        if (g.matches != msg_st.seen_match) { msg_st.seen_match = g.matches; msg_st.seen_round = 0; msg_st.seen_fight = 0; msg_st.seen_reset = 0; msg_st.seen_plans = g.plans; msg_st.seen_ctf = ctf_seq; }
+        if (g.round != msg_st.seen_round) { msg_st.seen_round = g.round; msg_st.seen_fight = 0; msg_st.seen_cd = -1; msg_st.seen_reset = 0; }
         if (g.placing && g.countdown_at) {
             int left = 3 - (int)((g.ticks - (g.countdown_at - 1)) / 60);
-            if (left != seen_cd && left >= 1 && left <= 3) { seen_cd = left; center("%d", left); }
+            if (left != msg_st.seen_cd && left >= 1 && left <= 3) { msg_st.seen_cd = left; center("%d", left); }
         }
-        if (g.fight_start && !g.placing && seen_fight != g.fight_start) {
-            seen_fight = g.fight_start;
+        if (g.fight_start && !g.placing && msg_st.seen_fight != g.fight_start) {
+            msg_st.seen_fight = g.fight_start;
             if (g.arena) center(g.mode == PVP_MODE_CTF ? TR("Round %d - Capture the flag!") : TR("Round %d - Fight!"), g.round);
         }
-        if (g.plans != seen_plans && g.planning) { seen_plans = g.plans; center_hold("%s", TR("Planning pause: give your orders, then press Ready")); }
-        if (ctf_seq != seen_ctf) {
-            seen_ctf = ctf_seq; char nm[96]; pvp_ui_unit_name(ctf_last_unit, nm, sizeof nm);
+        if (g.plans != msg_st.seen_plans && g.planning) { msg_st.seen_plans = g.plans; center_hold("%s", TR("Planning pause: give your orders, then press Ready")); }
+        if (ctf_seq != msg_st.seen_ctf) {
+            msg_st.seen_ctf = ctf_seq; char nm[96]; pvp_ui_unit_name(ctf_last_unit, nm, sizeof nm);
             int red = ctf_last_team == PVP_TEAM_RED;                       /* whole sentences per team (word order, gender) */
             const char *who = nm[0] ? nm : TR("A unit");
             if (ctf_last_kind == 0) center(red ? TR("%s took the Red flag") : TR("%s took the Blue flag"), who);
@@ -1173,15 +1207,15 @@ static void messages_frame(void) {
             else if (ctf_last_kind == 2) center("%s", red ? TR("The Red flag is back home") : TR("The Blue flag is back home"));
             else center("%s", red ? TR("Blue scores!") : TR("Red scores!"));
         }
-        { static int was_open; static uint32_t was_match;                     /* E4: a proposal closed without agreement */
-          if (was_match != g.matches) { was_match = g.matches; was_open = 0; }
-          if (was_open && !g.vote_open && !g.countdown_at && g.placing) center("%s", TR("Not Yet: the fight waits until everyone agrees."));
-          was_open = g.vote_open; }
-        if (g.placing && !g.countdown_at && g.round <= 1 && seen_prep != g.matches) {   /* E8: the preparation starts */
-            seen_prep = g.matches; center("%s", TR("Preparation: place your units, then propose the fight. It starts when every player agreed."));
+        {                                                                  /* E4: a proposal closed without agreement */
+          if (msg_st.was_match != g.matches) { msg_st.was_match = g.matches; msg_st.was_open = 0; }
+          if (msg_st.was_open && !g.vote_open && !g.countdown_at && g.placing) center("%s", TR("Not Yet: the fight waits until everyone agrees."));
+          msg_st.was_open = g.vote_open; }
+        if (g.placing && !g.countdown_at && g.round <= 1 && msg_st.seen_prep != g.matches) {   /* E8: the preparation starts */
+            msg_st.seen_prep = g.matches; center("%s", TR("Preparation: place your units, then propose the fight. It starts when every player agreed."));
         }
         /* E9: the round / match result is the round result screen (pvp_ui.c), shown while the world stands still */
-        (void)seen_reset;
+        (void)msg_st.seen_reset;
     }
 }
 /* host: START once every peer is on the arena floor and nobody is loading */
@@ -1190,15 +1224,14 @@ static void auto_start_frame(void) {
     Obj c0 = cdc(); Obj dd = c0 ? ATF(c0, "Refactor.Main", "CampaignDataContainer", "DungeonDataContainer", 0x40, Obj) : NULL;
     mp_session *s = sess(); dsnet_client *c = s ? mp_client(s) : NULL;
     int floor_now = dd ? ATF(dd, "Refactor.Map", "RawDungeonDataContainer", "_currentFloor", 0x14, int32_t) : -1;
-    static int64_t ok_since = -1;
     int there = g.arena == PVP_WHERE_BASE ? cur_map() == 0 : floor_now == g.floor;   /* base: nobody travels */
     int ready = there && !busy() && !(trn_flow_busy && trn_flow_busy()) && rig_det_mp_ready() && c && !dsnet_busy_mask(c);
-    if (!ready) { ok_since = -1; return; }
-    if (ok_since < 0) { ok_since = tick(); return; }
-    if (tick() - ok_since < 60) return;                  /* one second on the floor for everyone */
+    if (!ready) { auto_ok_since = -1; return; }
+    if (auto_ok_since < 0) { auto_ok_since = tick(); return; }
+    if (tick() - auto_ok_since < 60) return;                  /* one second on the floor for everyone */
     uint8_t b[4]; size_t n = pvp_cmd_simple(b, sizeof b, PVP_OP_START);
     rig_log("pvp: everyone %s: START (rc %d)", g.arena == PVP_WHERE_BASE ? "at the settlement" : "on the arena floor", send_cmd(b, n));
-    auto_start_match = -1; ok_since = -1;
+    auto_start_match = -1; auto_ok_since = -1;
 }
 void pvp_frame(void) {
     session_check();

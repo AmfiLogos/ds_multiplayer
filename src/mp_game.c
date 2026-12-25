@@ -13,6 +13,7 @@
 #include "net/ds_modcheck.h"                         /* wrong-modset text (launcher lane, header only) */
 #include "mpmenu.h"                                  /* MPM_END_* (why a session ended, for the menu's logic) */
 #include "mp_owners_pick.h"                          /* which saved owner table goes with the hosted world */
+#include "mp_report.h"                               /* desync report parser + filename check */
 #include <time.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -718,8 +719,7 @@ static int g_patch(void *u, const uint8_t *data, size_t len) {
     return rc;
 }
 
-/* A report part = "DSRP", u32 version, u32 files, then per file: u16 name length, name, u32 length, data. */
-#define REPORT_MAGIC 0x50525344u
+/* A report part = "DSRP", u32 version, u32 files, then per file: u16 name length, name, u32 length, data (mp_report.h). */
 typedef struct { uint8_t *p; size_t n, cap; int files; } RBuf;
 static void rb_raw(RBuf *b, const void *d, size_t n) {
     if (b->n + n > b->cap) { while (b->n + n > b->cap) b->cap = b->cap ? b->cap * 2 : 65536; b->p = realloc(b->p, b->cap); }
@@ -801,23 +801,7 @@ __attribute__((visibility("default"))) uint32_t mp_game_desync_report(char *path
     return report_seq;
 }
 
-typedef struct { char name[64]; const uint8_t *d; uint32_t n; } RFile;   /* own name copy: two parts are parsed at once */
-static int report_parse(const uint8_t *p, size_t n, RFile *f, int max) {
-    uint32_t mg, ver, nf; if (n < 12) return -1;
-    memcpy(&mg, p, 4); memcpy(&ver, p + 4, 4); memcpy(&nf, p + 8, 4);
-    if (mg != REPORT_MAGIC || ver != 1) return -1;
-    size_t o = 12; int k = 0;
-    for (uint32_t i = 0; i < nf && k < max; i++) {
-        if (o + 2 > n) return -1;
-        uint16_t nl; memcpy(&nl, p + o, 2); o += 2;
-        if (o + nl + 4 > n || nl > 60) return -1;
-        memcpy(f[k].name, p + o, nl); f[k].name[nl] = 0; o += nl;
-        uint32_t l; memcpy(&l, p + o, 4); o += 4;
-        if (o + l > n) return -1;
-        f[k].d = p + o; f[k].n = l; o += l; k++;
-    }
-    return k;
-}
+static int report_parse(const uint8_t *p, size_t n, RFile *f, int max) { return mp_report_parse(p, n, f, max); }
 static const RFile *rfind(const RFile *f, int n, const char *name) { for (int i = 0; i < n; i++) if (!strcmp(f[i].name, name)) return &f[i]; return NULL; }
 static void write_file(const char *dir, const char *name, const void *d, size_t n) {
     char p[1400]; snprintf(p, sizeof p, "%s/%s", dir, name);
@@ -862,7 +846,10 @@ static void g_report_save(void *u, int from, const uint8_t *data, size_t len) {
     char ts[32]; time_t now = time(NULL); strftime(ts, sizeof ts, "%Y%m%d-%H%M%S", localtime(&now));
     char sub[1300]; snprintf(sub, sizeof sub, "%s/%s-player%d-step%u", dir, ts, from, di.bad_tick);
     mkdir(sub, 0755);
-    for (int i = 0; i < gn; i++) { char nm[80]; snprintf(nm, sizeof nm, "guest_%s", gf[i].name); write_file(sub, nm, gf[i].d, gf[i].n); }
+    for (int i = 0; i < gn; i++) {
+        if (!mp_report_name_ok(gf[i].name, strlen(gf[i].name))) continue;
+        char nm[80]; snprintf(nm, sizeof nm, "guest_%s", gf[i].name); write_file(sub, nm, gf[i].d, gf[i].n);
+    }
     for (int i = 0; i < hn; i++) { char nm[80]; snprintf(nm, sizeof nm, "host_%s", hf[i].name); write_file(sub, nm, hf[i].d, hf[i].n); }
     Buf r = {0};
     const char *sec[5] = { "game hash", "units", "positions", "rng+tick", "owner tables (dsnet)" };

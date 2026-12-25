@@ -27,13 +27,27 @@
 #define PVP_M_ROSTER 13              /* host -> every player: who brought which units (the PvP window shows them) */
 
 mp_session *mp_game_session(void) __attribute__((weak_import));
+unsigned mp_game_session_gen(void) __attribute__((weak_import));
 static dsnet_client *cli(void) { mp_session *s = mp_game_session ? mp_game_session() : NULL; return s ? mp_client(s) : NULL; }
 static void hex_of(const uint8_t *u, char o[33]) { for (int i = 0; i < 16; i++) snprintf(o + 2 * i, 3, "%02x", u[i]); }
 static int unhex(const char *s, uint8_t u[16]) {
+    if (!s || strlen(s) != 32) return -1;
     for (int i = 0; i < 16; i++) { unsigned v; if (sscanf(s + 2 * i, "%2x", &v) != 1) return -1; u[i] = (uint8_t)v; }
     return 0;
 }
-static int guid_bytes(const char *s, uint8_t g[16]) { Guid x; if (!guid_parse(s, &x)) return -1; memcpy(g, &x, 16); return 0; }
+static int guid_bytes(const char *s, uint8_t g[16]) { Guid x; if (!s || !guid_parse(s, &x)) return -1; memcpy(g, &x, 16); return 0; }
+static int pvp_entry_valid(const jv *e) {
+    if (!jis(e, JN_OBJ)) return 0;
+    jv *m = jget(e, "manifest"), *cl = jget(e, "closure");
+    if (!jis(m, JN_OBJ) || !jis(cl, JN_OBJ)) return 0;
+    jv *ug = jget(m, "unit_guid"), *cu = jget(cl, "unit");
+    if (!jis(ug, JN_STR) || !jis(cu, JN_OBJ)) return 0;
+    uint8_t tmp[16]; if (guid_bytes(ug->s, tmp)) return 0;
+    jv *cug = jget(cu, "guid");
+    if (!jis(cug, JN_STR) || !jstreq(cug, ug->s)) return 0;
+    if (!jis(jget(cu, "components"), JN_ARR)) return 0;
+    return 1;
+}
 static char last_msg[300];
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void say(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vsnprintf(last_msg, sizeof last_msg, fmt, ap); va_end(ap); rig_log("pvp units: %s", last_msg); }
@@ -54,6 +68,23 @@ int pvp_snap_world_lock(void);       /* take the world snapshot now and keep it 
 /* the roster: the brought units that will fight, per player uid (host: from recv_entries; guests: from the host's mail) */
 typedef struct { char uid[33], name[64], port[64]; } roster_e;
 static roster_e roster[16]; static int nroster;
+static int u_inited; static mp_session *u_sess; static unsigned u_gen;
+static void pvp_units_reset(void) {
+    jfree(recv_entries); recv_entries = NULL;
+    jfree(pending); pending = NULL;
+    armed = 0; n_received = 0; n_built = 0; roster_gen = 0;
+    free(owners_kept); owners_kept = NULL; owners_len = 0;
+    owners_restore_due = 0;
+    nroster = 0; memset(roster, 0, sizeof roster);
+}
+void pvp_units_session_check(void) {
+    mp_session *s = mp_game_session ? mp_game_session() : NULL;
+    unsigned gen = mp_game_session_gen ? mp_game_session_gen() : 0;
+    if (!u_inited) { u_inited = 1; u_sess = s; u_gen = gen; return; }
+    if (s == u_sess && (!s || gen == u_gen)) return;
+    u_sess = s; u_gen = gen;
+    pvp_units_reset();
+}
 static void roster_from_entries(void) {
     nroster = 0;
     for (size_t i = 0; recv_entries && i < recv_entries->cnt && nroster < 16; i++) {
@@ -83,8 +114,11 @@ static void host_take(const char *uid_hex, jv *entries) {
         if (jstreq(jpath(recv_entries->v[i], "manifest.player_uid"), uid_hex)) jarr_del(recv_entries, i); else i++;
     }
     for (size_t i = 0; i < entries->cnt; i++) {
+        if (!pvp_entry_valid(entries->v[i])) continue;
         jv *e = jcopy(entries->v[i]);
-        jset(jget(e, "manifest"), "player_uid", jstrv(uid_hex));          /* the server-stamped sender, not his claim */
+        jv *m = jget(e, "manifest");
+        if (!jis(m, JN_OBJ)) { jfree(e); continue; }
+        jset(m, "player_uid", jstrv(uid_hex));          /* the server-stamped sender, not his claim */
         jpush(recv_entries, e);
     }
     n_received = (int)recv_entries->cnt; roster_gen++;
@@ -121,6 +155,7 @@ static char *cmd_bring(const char *line) {
    cmd_bring (host: kept; guest: mailed to the host). Takes ownership of entries; a new send replaces this player's old one.
    0 ok, -1 + err. */
 int pvp_units_send_entries(jv *entries, char *err, size_t errn) {
+    pvp_units_session_check();
     if (!entries || !jis(entries, JN_ARR)) { snprintf(err, errn, "%s", TR("No units to send.")); jfree(entries); return -1; }
     dsnet_client *c = cli(); uint8_t u[16]; char me[33];
     if (!c || dsnet_my_uid(c, u)) { snprintf(err, errn, "%s", TR("Not in a multiplayer session.")); jfree(entries); return -1; }
@@ -153,15 +188,20 @@ static char *cmd_start(void) {
     unhex(rid, q); q += 16;
     uint8_t *nu_at = q; q += 2; int nu = 0, ni = 0;
     for (size_t i = 0; i < recv_entries->cnt; i++) {
-        jv *m = jget(recv_entries->v[i], "manifest"); uint8_t uid[16]; unhex(jget(m, "player_uid")->s, uid);
-        if (guid_bytes(jget(maps->v[i], jget(m, "unit_guid")->s)->s, q)) continue;
+        jv *m = jget(recv_entries->v[i], "manifest"), *pu = jget(m, "player_uid"), *ug = jget(m, "unit_guid");
+        if (!jis(m, JN_OBJ) || !jis(pu, JN_STR) || !jis(ug, JN_STR) || i >= maps->cnt || !jis(maps->v[i], JN_OBJ)) continue;
+        uint8_t uid[16]; if (unhex(pu->s, uid)) continue;
+        jv *mg = jget(maps->v[i], ug->s);
+        if (!jis(mg, JN_STR) || guid_bytes(mg->s, q)) continue;
         memcpy(q + 16, uid, 16); q += 32; nu++;
     }
     uint8_t *ni_at = q; q += 2;
     for (size_t i = 0; i < recv_entries->cnt; i++) {
-        jv *m = jget(recv_entries->v[i], "manifest"), *mp = maps->v[i]; uint8_t uid[16]; unhex(jget(m, "player_uid")->s, uid);
+        jv *m = jget(recv_entries->v[i], "manifest"), *pu = jget(m, "player_uid"), *ug = jget(m, "unit_guid");
+        if (!jis(m, JN_OBJ) || !jis(pu, JN_STR) || !jis(ug, JN_STR) || i >= maps->cnt || !jis(maps->v[i], JN_OBJ)) continue;
+        jv *mp = maps->v[i]; uint8_t uid[16]; if (unhex(pu->s, uid)) continue;
         for (size_t k = 0; k < mp->cnt; k++) {
-            if (!strcmp(mp->k[k], jget(m, "unit_guid")->s) || guid_bytes(mp->v[k]->s, q)) continue;
+            if (!strcmp(mp->k[k], ug->s) || !jis(mp->v[k], JN_STR) || guid_bytes(mp->v[k]->s, q)) continue;
             memcpy(q + 16, uid, 16); q += 32; ni++;
         }
     }
@@ -218,13 +258,16 @@ void pvp_units_after_match(void) { if (owners_kept) owners_restore_due = 1; }
    hands other kinds here; the lane build (no FE glue) polls itself in pvp_units_frame. */
 int pvp_rules_view_mail(dsnet_client *c, const uint8_t from[16], uint8_t kind, const uint8_t *data, size_t len);   /* pvp_rules.c: 17-18 */
 int pvp_mail_take(dsnet_client *c, const uint8_t from[16], uint8_t kind, const uint8_t *data, size_t len) {
+    pvp_units_session_check();
     if (pvp_mods_mail(c, from, kind, data, len)) return 1;
     if (pvp_rules_view_mail(c, from, kind, data, len)) return 1;
     if (kind < PVP_M_UNITS || kind > PVP_M_ROSTER) return 0;
     char uh[33]; hex_of(from, uh);
     if (kind == PVP_M_UNITS && dsnet_is_host(c)) {
         char err[200]; jv *m = jparse((const char *)data, len, err, sizeof err), *e = jget(m, "entries"); char ack[120];
-        if (jis(e, JN_ARR)) { host_take(uh, e); snprintf(ack, sizeof ack, "{\"ok\":1,\"n\":%zu}", e->cnt); say("%zu unit(s) received from %.8s", e->cnt, uh); }
+        int ok_e = jis(e, JN_ARR);
+        for (size_t i = 0; ok_e && i < e->cnt; i++) if (!pvp_entry_valid(e->v[i])) ok_e = 0;
+        if (ok_e) { host_take(uh, e); snprintf(ack, sizeof ack, "{\"ok\":1,\"n\":%zu}", e->cnt); say("%zu unit(s) received from %.8s", e->cnt, uh); }
         else snprintf(ack, sizeof ack, "{\"ok\":0,\"error\":\"bad data\"}");
         dsnet_mail_send(c, from, PVP_M_UNITS_ACK, ack, strlen(ack));
         jfree(m);
@@ -249,6 +292,7 @@ static int fe_reads_mail(void) {                         /* FE's glue is in this
     return fe_poll != NULL;                              /* (was dlsym RTLD_DEFAULT: Custom Modes is loaded RTLD_LOCAL now) */
 }
 void pvp_units_frame(void) {
+    pvp_units_session_check();
     dsnet_client *c = cli(); if (!c) return;
     uint8_t from[16], kind, *data; size_t len;
     if (!fe_reads_mail()) while (dsnet_mail_poll(c, from, &kind, &data, &len)) { pvp_mail_take(c, from, kind, data, len); free(data); }
@@ -263,6 +307,7 @@ void pvp_units_frame(void) {
     }
 }
 char *pvp_units_exec(const char *cmd, const char *line) {
+    pvp_units_session_check();
     if (!strcmp(cmd, "pvp_units_bring")) return cmd_bring(line);
     if (!strcmp(cmd, "pvp_units_start")) return cmd_start();
     if (!strcmp(cmd, "pvp_units_status")) {

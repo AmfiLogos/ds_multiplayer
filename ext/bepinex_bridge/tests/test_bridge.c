@@ -36,6 +36,12 @@ void bput(Buf *b, const char *fmt, ...) { char t[4096]; va_list a; va_start(a, f
 void bstr(Buf *b, const char *s) { bput(b, "\"%s\"", s); }
 int jstr(const char *j, const char *k, char *o, size_t n) { (void)j; (void)k; (void)o; (void)n; return 0; }
 int jnum(const char *j, const char *k, double *o) { (void)j; (void)k; (void)o; return 0; }
+uint32_t mp_rand_u32(const char *m, uint32_t s) { (void)m; return s + 1; }
+int mp_rand_range(const char *m, uint32_t s, int lo, int hi) { (void)m; (void)s; (void)hi; return lo; }
+float mp_rand_value(const char *m, uint32_t s) { (void)m; (void)s; return 0.5f; }
+int mp_rand_shared(void) { return 0; }
+void mp_rand_stats(uint64_t *sh, uint64_t *lo) { if (sh) *sh = 0; if (lo) *lo = 0; }
+int mpmenu_mod_chat(const char *mod, const char *text, int mode) { (void)mod; (void)text; (void)mode; return 0; }
 
 static int calls; static char got_ch[80]; static uint8_t got_d[64]; static int got_n, got_player; static uint32_t got_step;
 static int disp(int player, const char *ch, const uint8_t *d, int n, uint32_t s) {
@@ -88,6 +94,15 @@ int main(void) {
     uint8_t w1[] = { 2, 1, 'x' }, w2[] = { 1, 9, 'x' }, w3[] = { 1 };
     static const uint8_t z[16];
     CHECK(h50(NULL, 0, z, w1, 3) != 0 && h50(NULL, 0, z, w2, 3) != 0 && h50(NULL, 0, z, w3, 1) != 0);
+    /* security: oversized channel length (> MP_BRIDGE_CH_MAX = 63) must be refused without stack overflow */
+    uint8_t w64[2 + 64]; w64[0] = 1; w64[1] = 64; memset(w64 + 2, 'a', 64);
+    uint8_t w200[2 + 200]; w200[0] = 1; w200[1] = 200; memset(w200 + 2, 'b', 200);
+    uint8_t w63[2 + 63]; w63[0] = 1; w63[1] = 63; memset(w63 + 2, 'c', 63);
+    int calls_before = calls;
+    CHECK(h50(NULL, 0, z, w64, (uint16_t)sizeof w64) != 0);
+    CHECK(h50(NULL, 0, z, w200, (uint16_t)sizeof w200) != 0);
+    CHECK(calls == calls_before);
+    CHECK(h50(NULL, 0, z, w63, (uint16_t)sizeof w63) == 0 && calls == calls_before + 1 && strlen(got_ch) == 63);
     /* native orders */
     uint8_t g[16] = { 7 }, a8[8] = { 0 };
     CHECK(dsmp_bridge_order(1, g, a8, 8) == MP_BRIDGE_SENT && last_type == 1 && last_guid[0] == 7);

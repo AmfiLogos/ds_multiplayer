@@ -108,7 +108,7 @@ static int native_action(int player, const char *ch, const uint8_t *d, int n, in
 static int bridge_order(mp_session *s, int player, const uint8_t guid[16], const uint8_t *a, uint16_t n) {
     (void)s; (void)guid;
     st.received++;
-    if (n < 2 || a[0] != BR_WIRE_VER || !a[1] || 2u + a[1] > n) { st.failed++; return -1; }
+    if (n < 2 || a[0] != BR_WIRE_VER || !a[1] || a[1] > MP_BRIDGE_CH_MAX || 2u + a[1] > n) { st.failed++; return -1; }
     char ch[MP_BRIDGE_CH_MAX + 1]; memcpy(ch, a + 2, a[1]); ch[a[1]] = 0;
     const uint8_t *d = a + 2 + a[1]; int dn = n - 2 - a[1], rc = 0;
     applying = 1;

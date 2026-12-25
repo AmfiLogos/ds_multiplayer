@@ -116,6 +116,7 @@ static const ord_item_api item_api = { it_may_use, it_tag, it_me, it_unit_owner,
 
 void ord_mp_attach(struct mp_session *s) {
     cur = s;
+    ord_clear_pickups();
     if (!s) { ord_capture(NULL, NULL); ord_set_recruit_hook(NULL); ord_set_gear_check(NULL); ord_set_item_api(NULL); return; }
     ord_set_item_api(&item_api);
     mp_set_order_handler(s, ORD_MP_TYPE, handler);
