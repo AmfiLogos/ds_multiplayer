@@ -12,6 +12,8 @@
   `lipo -thin arm64 <stock Mac GameAssembly.dylib> -output GA_arm64_25846389.dylib` (sha256 `42f5c317d21efea385e409c2364847d8ad9f29687587442cf7892c069189e968`),
   then the same dumper on that slice with the Mac `global-metadata.dat` (sha256
   `7369321d928d89824f5f78300b0fc41a1a022fa14e22f32880d823e1ab04f4ff`), not the Windows one. If the runtime is missing: `DOTNET_ROLL_FORWARD=LatestMajor`.
+  Then give the four files an old date (`touch -t 202610010000 dump_25846389/*`): other tools take the newest `dump.cs` in that
+  folder as the current game build.
 - Windows `global-metadata.dat` is NOT byte-identical to the Mac file. Windows has 25626 types and Mac has 25602. The extra
   types are Windows interop (Interop.Kernel32.*, NtDll, BCrypt). Game types and names are the same. Never use TypeDefIndex
   across platforms. Use names.
