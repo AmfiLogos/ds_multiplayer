@@ -6,6 +6,12 @@
 - `25846389/dump/`: Il2CppDumper output (`dump.cs`, `script.json`, `il2cpp.h`, `stringliteral.json`). Metadata v31. The run used
   a copy of the dumper in `tools/il2cppdumper_nokey` with `GenerateDummyDll=false`:
   `~/.dotnet/dotnet tools/il2cppdumper_nokey/Il2CppDumper.dll ../GameAssembly.dll ../global-metadata.dat .` (from `dump/`).
+- Mac dump and arm64 slice, `~/ds_skill_truth/dump_25846389` and `~/ds_skill_truth/GA_arm64_25846389.dylib` (defaults of
+  `win_map.py` and `mac_callers.py`): keep both while the sources use build 25846389 addresses; the dump of a newer build does
+  not replace them. Without them `build_win.sh` stops in `win_map.py`. To make them again (about 5 s):
+  `lipo -thin arm64 <stock Mac GameAssembly.dylib> -output GA_arm64_25846389.dylib` (sha256 `42f5c317d21efea385e409c2364847d8ad9f29687587442cf7892c069189e968`),
+  then the same dumper on that slice with the Mac `global-metadata.dat` (sha256
+  `7369321d928d89824f5f78300b0fc41a1a022fa14e22f32880d823e1ab04f4ff`), not the Windows one. If the runtime is missing: `DOTNET_ROLL_FORWARD=LatestMajor`.
 - Windows `global-metadata.dat` is NOT byte-identical to the Mac file. Windows has 25626 types and Mac has 25602. The extra
   types are Windows interop (Interop.Kernel32.*, NtDll, BCrypt). Game types and names are the same. Never use TypeDefIndex
   across platforms. Use names.
