@@ -358,18 +358,25 @@ static void on_frame(dsnet_client *c, const uint8_t *p, uint32_t n) {
             c->rx.buf = NULL;
             return;
         }
-        if (c->rx.kind != BLOB_SAVE) { free(c->rx.buf); memset(&c->rx, 0, sizeof c->rx); return; }
+        if (c->rx.kind != BLOB_SAVE && c->rx.kind != BLOB_SAVE_Z) { free(c->rx.buf); memset(&c->rx, 0, sizeof c->rx); return; }
+        uint8_t *save = c->rx.buf; uint32_t save_len = c->rx.total;
+        c->rx.buf = NULL;
+        if (c->rx.kind == BLOB_SAVE_Z) { uint8_t *z = save; save = dsnet_save_unpack(z, c->rx.total, &save_len); free(z); }
+        if (!save) {                             /* never play on without it: leave, as when the host has no save */
+            dsnet_logf("client %d: the save is damaged (%u bytes on the wire), leaving", c->player, c->rx.total);
+            c->save_fail = DSNET_SAVE_FAIL_HOST; c->link.dead = 1;
+            return;
+        }
         /* save arrived: everything from here on is the log after the join point */
         for (size_t i = c->qh; i < c->qn; i++) free(c->q[i].data);
         c->qh = c->qn = 0;
         free(c->pending);
-        c->pending = c->rx.buf; c->pending_len = c->rx.total; c->pending_tick = c->rx.tick;
-        c->rx.buf = NULL;
+        c->pending = save; c->pending_len = save_len; c->pending_tick = c->rx.tick;
         c->received = c->remote_sent = c->rx.seq_after;
         c->timer = c->tick_until = c->remote_timer = c->rx.tick;
         c->has_pending = 1; c->tc_seen = 0;
         c->patch = 0; c->has_patch = 0; free(c->patch_data); c->patch_data = NULL;   /* a full resync replaces a partial one */
-        dsnet_logf("client %d: save received (%u bytes) for tick %u", c->player, c->pending_len, c->pending_tick);
+        dsnet_logf("client %d: save received (%u bytes, %u on the wire) for tick %u", c->player, c->pending_len, c->rx.total, c->pending_tick);
         break;
     }
     }
@@ -438,7 +445,7 @@ static dsnet_client *client_new(int fd, const char *name, int want_host, int rol
     pthread_cond_init(&c->cv, NULL);
     c->player = -1; c->exec_player = -1; c->fp_interval = 30; c->tpt_ms = 1000.0f / 60; c->role = role; c->local = want_host != 0;
     /* fixed part 28 + build (u8 len) + rule + modset (u8 len) + lines (u16 len) + role + name: every field bounded */
-    uint8_t b[28 + 1 + sizeof dsnet_build_id + 2 + sizeof dsnet_modset + 2 + DSNET_MODLINES_MAX + 1 + 32 + 1 + DSNET_RELEASE_MAX + 1 + DSNET_MODOPT_MAX], *p = b;
+    uint8_t b[28 + 1 + sizeof dsnet_build_id + 2 + sizeof dsnet_modset + 2 + DSNET_MODLINES_MAX + 1 + 32 + 1 + DSNET_RELEASE_MAX + 1 + DSNET_MODOPT_MAX + 2], *p = b;
     size_t nl = name ? utf8_len31(name) : 0;                        /* at most 31 bytes, whole characters */
     size_t bl = strnlen(dsnet_build_id, sizeof dsnet_build_id - 1), ml = strnlen(dsnet_modset, sizeof dsnet_modset - 1),
            dl = strnlen(dsnet_mod_lines, DSNET_MODLINES_MAX - 1);
@@ -453,8 +460,12 @@ static dsnet_client *client_new(int fd, const char *name, int want_host, int rol
     p = put8(p, (uint8_t)role);
     memcpy(p, name, nl); p += nl;
     const char *rel = dsnet_my_release(); size_t rl = strnlen(rel, DSNET_RELEASE_MAX), ol = strnlen(dsnet_mod_opt, DSNET_MODOPT_MAX - 1);
-    if (rl || ol) { *p++ = 0; memcpy(p, rel, rl); p += rl; }  /* release after a NUL: older servers end the name there */
-    if (ol) { *p++ = 0; memcpy(p, dsnet_mod_opt, ol); p += ol; }   /* loaded custom difficulty lines after one more NUL (older servers end the release there) */
+    /* what this build can read, after one more NUL. An older server (0.1.26 on) reads all after the release's NUL as the
+       lines: they end at this NUL, but it takes none at all from DSNET_MODOPT_MAX bytes on, so then no caps (plain save) */
+    int caps = ol + 2 < DSNET_MODOPT_MAX;
+    *p++ = 0; memcpy(p, rel, rl); p += rl;                    /* release after a NUL: older servers end the name there */
+    if (ol || caps) { *p++ = 0; memcpy(p, dsnet_mod_opt, ol); p += ol; }   /* loaded custom difficulty lines after one more NUL (older servers end the release there) */
+    if (caps) { *p++ = 0; p = put8(p, CAP_SAVE_Z); }
     dsnet_link_send(&c->link, b, p - b);
     c->last_rx = dsnet_now_ms();
     c->running = 1;

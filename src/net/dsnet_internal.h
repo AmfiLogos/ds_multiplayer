@@ -10,7 +10,8 @@
 enum {
     P_HELLO = 1,      /* c->s  u16 proto, u8 want_host, u32 mod_version, u32 round_mode, uid[16], u8 build_len, build[],
                                u8 match_rule, u8 modset_len, modset[] (hex, 0 = none), u16 lines_len, lines[] ('\n'-joined
-                               launcher modset_lines), u8 role (proto 3), name[] */
+                               launcher modset_lines), u8 role (proto 3), name[] [NUL release [NUL optional lines
+                               [NUL u8 caps]]] (each older server stops at the NUL it does not know) */
     P_WELCOME,        /* s->c  u8 player, u8 is_host, u8 needs_state, u32 timer, u32 sent_cmds, u32 fp_interval, u8 allow_speedup, u8 pause_mode, u8 gear_mode, u8 units_per_player,
                          u8 event_choice, u8 population, u8 has_world, world[48], u8 shared_fog, u8 role (echo), u8 allow_spectators,
                          u8 max_spectators */
@@ -53,9 +54,13 @@ enum {
                          s->c u8 from + same. Outside the sim (like P_VIEW): relayed to every other player that is not
                          loading, never stamped, never in saves or hashes; n 0 = nothing selected */
 };
-/* SAVE: host -> server -> joiners (join point). PATCH: host -> server -> the players of a PATCH_POINT (partial resync).
+/* What a guest's build can read, at the end of its HELLO. Without the byte (an older build): nothing of it. */
+enum { CAP_SAVE_Z = 1 };   /* a packed save (BLOB_SAVE_Z) */
+/* SAVE: host -> server -> joiners (join point). SAVE_Z: server -> joiners, the same save packed (dsnet_save_pack), only to
+   a guest with CAP_SAVE_Z; the others get SAVE.
+   PATCH: host -> server -> the players of a PATCH_POINT (partial resync).
    REPORT: guest -> server -> host, outside the sim (desync report part; the server stamps seq_after = the sender's slot). */
-enum { BLOB_SAVE = 1, BLOB_PATCH = 2, BLOB_REPORT = 3, BLOB_MAIL = 4, BLOB_FULL = 5 };   /* FULL: host's full-state list, tick = its step */   /* MAIL data: to_uid[16], from_uid[16] (server-stamped), u8 kind, payload */
+enum { BLOB_SAVE = 1, BLOB_PATCH = 2, BLOB_REPORT = 3, BLOB_MAIL = 4, BLOB_FULL = 5, BLOB_SAVE_Z = 6 };   /* FULL: host's full-state list, tick = its step */   /* MAIL data: to_uid[16], from_uid[16] (server-stamped), u8 kind, payload */
 #define DSNET_MAX_REPORT (8u * 1024 * 1024)
 #define BLOB_HDR 22
 
@@ -95,6 +100,10 @@ typedef struct dsnet_blob_rx {
 } dsnet_blob_rx;
 /* 1 = blob complete (caller owns buf afterwards), 0 = more to come, -1 = bad fragment */
 int dsnet_blob_feed(dsnet_blob_rx *rx, const uint8_t *p, uint32_t n);
+/* a save for BLOB_SAVE_Z: u32 raw length, one zlib stream. Both give a malloc'd buffer.
+   pack: NULL = it would not get smaller (or no memory): send it plain. unpack: NULL = damaged */
+uint8_t *dsnet_save_pack(const uint8_t *raw, uint32_t n, uint32_t *packed_len);
+uint8_t *dsnet_save_unpack(const uint8_t *packed, uint32_t n, uint32_t *raw_len);
 
 /* ---- little-endian put/get ---- */
 static inline uint8_t *put8(uint8_t *p, uint8_t v)  { *p = v; return p + 1; }

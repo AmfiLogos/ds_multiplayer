@@ -9,6 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <zlib.h>
 
 #define MAX_FRAME (DSNET_MAX_PAYLOAD + 64)
 
@@ -303,6 +304,44 @@ int dsnet_blob_feed(dsnet_blob_rx *rx, const uint8_t *p, uint32_t n) {
     memcpy(rx->buf + off, p + BLOB_HDR, dlen);
     rx->got += dlen;
     return rx->got == rx->total;
+}
+
+/* ---- packed save (BLOB_SAVE_Z) ----
+ * Steam sends at most 256 KB/s to one player and a save is mostly JSON text, so an unpacked save was most of the join wait. */
+#define SAVE_Z_HDR 4
+uint8_t *dsnet_save_pack(const uint8_t *raw, uint32_t n, uint32_t *packed_len) {
+    uint8_t *w = n > SAVE_Z_HDR ? malloc(n) : NULL;           /* never larger than the plain save */
+    if (!w) return NULL;
+    z_stream z; memset(&z, 0, sizeof z);
+    int r = deflateInit(&z, Z_BEST_SPEED);
+    if (r == Z_OK) {
+        z.next_in = (Bytef *)raw; z.avail_in = n;
+        z.next_out = w + SAVE_Z_HDR; z.avail_out = n - SAVE_Z_HDR;
+        r = deflate(&z, Z_FINISH);
+        deflateEnd(&z);
+    }
+    if (r != Z_STREAM_END) { free(w); return NULL; }
+    put32(w, n);
+    *packed_len = SAVE_Z_HDR + (uint32_t)z.total_out;
+    return w;
+}
+/* The raw length is the peer's word: at most DSNET_MAX_BLOB, never written past, and the data must give exactly that many bytes. */
+uint8_t *dsnet_save_unpack(const uint8_t *packed, uint32_t n, uint32_t *raw_len) {
+    if (n < SAVE_Z_HDR) return NULL;
+    uint32_t want = get32(packed);
+    uint8_t *raw = want && want <= DSNET_MAX_BLOB ? malloc(want) : NULL;
+    if (!raw) return NULL;
+    z_stream z; memset(&z, 0, sizeof z);
+    int ok = inflateInit(&z) == Z_OK;
+    if (ok) {
+        z.next_in = (Bytef *)packed + SAVE_Z_HDR; z.avail_in = n - SAVE_Z_HDR;
+        z.next_out = raw; z.avail_out = want;
+        ok = inflate(&z, Z_FINISH) == Z_STREAM_END && z.total_out == want && !z.avail_in;
+        inflateEnd(&z);
+    }
+    if (!ok) { free(raw); return NULL; }
+    *raw_len = want;
+    return raw;
 }
 
 /* ---- relay ports (dsnet.h: dsnet_relay_port_mark): loopback source ports of the Steam bridges ---- */

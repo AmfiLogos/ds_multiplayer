@@ -29,7 +29,7 @@ echo "inline audit: no new inlined hook"
 S=${DSMP_SRC:-$DSMP_ROOT/src}   # DSMP_SRC: build from a frozen snapshot (release)
 export DSMP_SRC=$S
 MH=third_party/minhook
-ZL=third_party/zlib    # inflate only (pvp_wiki.c builder links): zlib 1.3.1 from the local Unity il2cpp sources
+ZL=third_party/zlib    # inflate (pvp_wiki.c builder links, the join save) + deflate (the join save, dsnet_link.c): zlib 1.3.1 from the local Unity il2cpp sources
 CINC=(-I$C); CEMB=(--embed-dir=$C)                               # every custom/ folder (fe, pvp, units, home, fights/tinf ...)
 for d in $C/**/*(/N); do [[ ${d:t} == test || $d == */test/* ]] || { CINC+=(-I$d); CEMB+=(--embed-dir=$d); }; done
 INC=(-Ibuild/gen_inc -Iport/posix -Iport -Imath -I$S/ord_test -I$S/net/steam -I$S -I$S/net -I$DSMP_ROOT/sdk -I$MH/include -I$ZL)
@@ -50,6 +50,7 @@ mkdir -p $O build/old_obj; olds=($O/*.o(N)); (( ${#olds} )) && mv -f $olds build
 # i18n: one string table per DLL (each has its own DSI_IMPLEMENTATION)
 for f in port/rig_main_win.c port/win_test_cmds.c port/win_kit.c math/dsmath_win.c $GEN $NET; do nice -n 5 $TC $CF -fwrapv $INC -include dswin.h -include port/cm/xm_bsd_win.h -c $f -o $O/${f:t:r}.o; done
 for f in $ZL/adler32.c $ZL/crc32.c $ZL/inffast.c $ZL/inflate.c $ZL/inftrees.c $ZL/zutil.c; do nice -n 5 $TC $PM -O2 -w -c $f -o $O/zl_${f:t:r}.o; done
+for f in $ZL/deflate.c $ZL/trees.c; do nice -n 5 $TC $PM -O2 -w -c $f -o $O/zd_${f:t:r}.o; done   # not zl_*: custom-modes.dll links those and never packs
 if [[ $TARGET == module ]]; then
 nice -n 5 $TC $CF -c port/dswin.c -o $O/dswin.o
 mkdir -p build/link                                              # the import library names the DLL by its output file name
