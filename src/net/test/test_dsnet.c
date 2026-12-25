@@ -81,6 +81,9 @@ typedef struct peer {
 
 static uint32_t xs(uint32_t *s) { *s ^= *s << 13; *s ^= *s >> 17; *s ^= *s << 5; return *s; }
 
+/* padding of a toy save: bytes that do not pack, so save_pad is also what goes over the wire */
+static uint8_t pad_at(size_t i) { uint32_t x = (uint32_t)i * 2654435761u; x ^= x >> 15; x *= 2246822519u; return (uint8_t)(x >> 24); }
+
 static void on_cmd(const dsnet_cmd *cmd, void *user) {
     peer *p = user;
     switch (cmd->type) {
@@ -134,7 +137,7 @@ static void on_cmd(const dsnet_cmd *cmd, void *user) {
             uint8_t *b = malloc(n);
             if (p->lossy_save) p->st.s[7] = 0;     /* the host reloads its own (lossy) save, as mp_game.c does */
             memcpy(b, &p->st, sizeof p->st);
-            for (size_t i = 0; i < p->save_pad; i++) b[sizeof p->st + i] = (uint8_t)(i * 7 + (i >> 10));
+            for (size_t i = 0; i < p->save_pad; i++) b[sizeof p->st + i] = pad_at(i);
             p->upload_rc = dsnet_upload_save(p->c, b, n);
             free(b);
         }
@@ -147,7 +150,7 @@ static void on_load(uint32_t tick, const uint8_t *data, size_t len, void *user) 
     if (len < sizeof p->st) { p->save_bad = 1; return; }
     memcpy(&p->st, data, sizeof p->st);
     for (size_t i = sizeof p->st; i < len; i++)
-        if (data[i] != (uint8_t)((i - sizeof p->st) * 7 + ((i - sizeof p->st) >> 10))) { p->save_bad = 1; break; }
+        if (data[i] != pad_at(i - sizeof p->st)) { p->save_bad = 1; break; }
     uint32_t from = p->corrupted && p->corrupt_at < tick ? p->corrupt_at : tick;
     for (uint32_t t = from; t < MAXT; t++) p->have[t] = 0;
     p->timer = tick; p->loads++; p->load_tick = tick;

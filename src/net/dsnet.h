@@ -8,7 +8,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define DSNET_PROTO        3   /* 2: HELLO carries the gameplay mod set + match rule (core next); 3: + the role (player / spectator) */
+#define DSNET_PROTO        4   /* 2: HELLO carries the gameplay mod set + match rule (core next); 3: + the role (player / spectator);
+                                  4: a save is packed (dsnet_client.c save_pack) */
 #define DSNET_MAX_PLAYERS  32
 #define DSNET_MAX_OWNED    6                    /* largest "units per player" rule (1, 2, 3, 4, 6; default 3) */
 #define DSNET_PARTY_MAX    DSNET_MAX_OWNED      /* a player's expedition party: at most the units-per-player rule */

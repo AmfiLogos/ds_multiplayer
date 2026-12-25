@@ -23,7 +23,7 @@ build/libdsnet_steam.a: build/dsnet_steam.o
 	ar rcs $@ $^
 
 build/steam_check: steam_check.c $(OBJ)
-	nice -n 19 $(CC) $(CFLAGS) $< $(OBJ) -lpthread -o $@
+	nice -n 19 $(CC) $(CFLAGS) $< $(OBJ) -lpthread -lz -o $@
 
 check: build/steam_check
 	nice -n 19 ./build/steam_check

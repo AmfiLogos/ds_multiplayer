@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <zlib.h>
 
 int dsnet_server_add_local(dsnet_server *s, int fd);
 
@@ -111,6 +112,48 @@ struct dsnet_client {
 static void send_simple(dsnet_client *c, uint8_t type, uint32_t v) {
     uint8_t b[5], *p = b; p = put8(p, type); p = put32(p, v);
     dsnet_link_send(&c->link, b, p - b);
+}
+
+/* ---- a save on the wire (proto 4): u8 format, u32 raw length, data ----
+ * Steam sends at most 256 KB/s to one player and a save is mostly JSON text, so an unpacked save was most of the join wait. */
+enum { SAVE_RAW = 0, SAVE_ZLIB = 1 };
+#define SAVE_WIRE_HDR 5
+/* malloc'd wire form of a save, NULL = out of memory. Level 1: this runs on the host's game thread. */
+static uint8_t *save_pack(const uint8_t *raw, uint32_t n, uint32_t *wire_len) {
+    uint8_t *w = malloc((size_t)SAVE_WIRE_HDR + n);
+    if (!w) return NULL;
+    z_stream z; memset(&z, 0, sizeof z);
+    int packed = 0;
+    if (deflateInit(&z, Z_BEST_SPEED) == Z_OK) {
+        z.next_in = (Bytef *)raw; z.avail_in = n;
+        z.next_out = w + SAVE_WIRE_HDR; z.avail_out = n;      /* does not fit = it would not get smaller: sent raw */
+        packed = deflate(&z, Z_FINISH) == Z_STREAM_END;
+        deflateEnd(&z);
+    }
+    if (!packed) memcpy(w + SAVE_WIRE_HDR, raw, n);
+    put32(put8(w, packed ? SAVE_ZLIB : SAVE_RAW), n);
+    *wire_len = SAVE_WIRE_HDR + (packed ? (uint32_t)z.total_out : n);
+    return w;
+}
+/* The save back (malloc'd, *raw_len bytes), NULL = damaged. The length is the peer's word: at most DSNET_MAX_BLOB, never
+   written past, and the data must give exactly that many bytes. */
+static uint8_t *save_unpack(const uint8_t *w, uint32_t wire_len, uint32_t *raw_len) {
+    if (wire_len < SAVE_WIRE_HDR) return NULL;
+    uint32_t n = get32(w + 1), dl = wire_len - SAVE_WIRE_HDR;
+    if (n > DSNET_MAX_BLOB || w[0] > SAVE_ZLIB || (w[0] == SAVE_RAW && dl != n)) return NULL;
+    uint8_t *raw = malloc(n ? n : 1);
+    if (!raw) return NULL;
+    if (w[0] == SAVE_RAW) memcpy(raw, w + SAVE_WIRE_HDR, n);
+    else {
+        z_stream z; memset(&z, 0, sizeof z);
+        z.next_in = (Bytef *)w + SAVE_WIRE_HDR; z.avail_in = dl;
+        z.next_out = raw; z.avail_out = n;
+        int ok = inflateInit(&z) == Z_OK && inflate(&z, Z_FINISH) == Z_STREAM_END && z.total_out == n && !z.avail_in;
+        inflateEnd(&z);
+        if (!ok) { free(raw); return NULL; }
+    }
+    *raw_len = n;
+    return raw;
 }
 
 /* ---- fingerprints ---- */
@@ -359,17 +402,23 @@ static void on_frame(dsnet_client *c, const uint8_t *p, uint32_t n) {
             return;
         }
         if (c->rx.kind != BLOB_SAVE) { free(c->rx.buf); memset(&c->rx, 0, sizeof c->rx); return; }
+        uint32_t raw_len; uint8_t *raw = save_unpack(c->rx.buf, c->rx.total, &raw_len);
+        free(c->rx.buf); c->rx.buf = NULL;
+        if (!raw) {                              /* never play on without it: leave, as when the host has no save */
+            dsnet_logf("client %d: the save is damaged (%u bytes on the wire), leaving", c->player, c->rx.total);
+            c->save_fail = DSNET_SAVE_FAIL_HOST; c->link.dead = 1;
+            return;
+        }
         /* save arrived: everything from here on is the log after the join point */
         for (size_t i = c->qh; i < c->qn; i++) free(c->q[i].data);
         c->qh = c->qn = 0;
         free(c->pending);
-        c->pending = c->rx.buf; c->pending_len = c->rx.total; c->pending_tick = c->rx.tick;
-        c->rx.buf = NULL;
+        c->pending = raw; c->pending_len = raw_len; c->pending_tick = c->rx.tick;
         c->received = c->remote_sent = c->rx.seq_after;
         c->timer = c->tick_until = c->remote_timer = c->rx.tick;
         c->has_pending = 1; c->tc_seen = 0;
         c->patch = 0; c->has_patch = 0; free(c->patch_data); c->patch_data = NULL;   /* a full resync replaces a partial one */
-        dsnet_logf("client %d: save received (%u bytes) for tick %u", c->player, c->pending_len, c->pending_tick);
+        dsnet_logf("client %d: save received (%u bytes, %u on the wire) for tick %u", c->player, c->pending_len, c->rx.total, c->pending_tick);
         break;
     }
     }
@@ -1716,9 +1765,14 @@ int dsnet_upload_save(dsnet_client *c, const uint8_t *data, size_t len) {
     if (!buf) { free(head); return -1; }
     memcpy(buf, head, hl); free(head);
     memcpy(buf + hl, data, len);
-    static uint32_t blob_id;
-    int r = dsnet_link_send_blob(&c->link, ++blob_id, BLOB_SAVE, tick, seq_after, buf, len + hl);
+    double t0 = dsnet_now_ms();
+    uint32_t wl; uint8_t *w = save_pack(buf, (uint32_t)(len + hl), &wl);
     free(buf);
+    if (!w) return -1;
+    dsnet_logf("client %d: save upload (%zu bytes, %u on the wire, packed in %.1f ms)", c->player, len + hl, wl, dsnet_now_ms() - t0);
+    static uint32_t blob_id;
+    int r = dsnet_link_send_blob(&c->link, ++blob_id, BLOB_SAVE, tick, seq_after, w, wl);
+    free(w);
     return r;
 }
 
