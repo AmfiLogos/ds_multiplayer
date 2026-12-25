@@ -47,9 +47,12 @@ CM_SOLO=(); while read k f; do [[ $k == solo ]] && CM_SOLO+=(build/gen_cm/$f); d
 NET=()
 O=build/obj; [[ $TARGET == module ]] && O=build/obj_module
 mkdir -p $O build/old_obj; olds=($O/*.o(N)); (( ${#olds} )) && mv -f $olds build/old_obj/
+# compile DSMP_JOBS files at a time (4 = LANE_RULES 7); stdin = object, source, ... (NUL after each). A failed compile must stop the
+# script here, since the DLL links without some of its objects: 255 = xargs starts no more, waits for the running ones, exits 1
+par() { xargs -0 -n 2 -P ${DSMP_JOBS:-4} sh -c 'nice -n 5 "$@" || exit 255' sh "$@" -c -o; }
 # i18n: one string table per DLL (each has its own DSI_IMPLEMENTATION)
-for f in port/rig_main_win.c port/win_test_cmds.c port/win_kit.c math/dsmath_win.c $GEN $NET; do nice -n 5 $TC $CF -fwrapv $INC -include dswin.h -include port/cm/xm_bsd_win.h -c $f -o $O/${f:t:r}.o; done
-for f in $ZL/adler32.c $ZL/crc32.c $ZL/inffast.c $ZL/inflate.c $ZL/inftrees.c $ZL/zutil.c; do nice -n 5 $TC $PM -O2 -w -c $f -o $O/zl_${f:t:r}.o; done
+for f in port/rig_main_win.c port/win_test_cmds.c port/win_kit.c math/dsmath_win.c $GEN $NET; do print -rN -- $O/${f:t:r}.o $f; done | par $TC $CF -fwrapv $INC -include dswin.h -include port/cm/xm_bsd_win.h
+for f in $ZL/adler32.c $ZL/crc32.c $ZL/inffast.c $ZL/inflate.c $ZL/inftrees.c $ZL/zutil.c; do print -rN -- $O/zl_${f:t:r}.o $f; done | par $TC $PM -O2 -w
 if [[ $TARGET == module ]]; then
 nice -n 5 $TC $CF -c port/dswin.c -o $O/dswin.o
 mkdir -p build/link                                              # the import library names the DLL by its output file name
@@ -59,7 +62,7 @@ echo built build/multiplayer.dll
 # Units Laboratory, its own module: no multiplayer link; dlopen / dlsym / dladdr = LoadLibrary / GetProcAddress
 # (port/cm/dlfcn.h); WinHTTP for fights/cm_http.c; zlib inflate objects of this build.
 OC=build/obj_cm; mkdir -p $OC/solo; for o in $OC/solo/*.o(N) $OC/mp/*.o(N); do mv -f $o build/old_obj/; done
-for f in $CM_SOLO; do nice -n 5 $TC $CF -fwrapv $CEMB -Iport/cm $INC_CM -include dswin.h -include xm_bsd_win.h -c $f -o $OC/solo/${f:t:r}.o; done
+for f in $CM_SOLO; do print -rN -- $OC/solo/${f:t:r}.o $f; done | par $TC $CF -fwrapv $CEMB -Iport/cm $INC_CM -include dswin.h -include xm_bsd_win.h
 nice -n 5 $TC $CF -c port/dswin.c -o $OC/solo/zz_dswin.o                 # its own copy of the POSIX shims (dsw_rename ...)
 nice -n 5 $TC -shared $RL -o build/link/custom-modes.dll $OC/solo/*.o $O/zl_*.o -Wl,--export-all-symbols -static -static-libgcc -lwinhttp -lws2_32 -lbcrypt -Wl,-Bstatic -lpthread
 mv -f build/link/custom-modes.dll build/custom-modes.dll
