@@ -19,16 +19,16 @@ build/libdsnet.a: $(OBJ)
 	ar rcs $@ $^
 
 build/test_dsnet: test/test_dsnet.c build/libdsnet.a
-	$(CC) $(CFLAGS) $< build/libdsnet.a -lpthread -o $@
+	$(CC) $(CFLAGS) $< build/libdsnet.a -lpthread -lz -o $@
 
 build/test_link: test/test_link.c build/libdsnet.a
-	$(CC) $(CFLAGS) $< build/libdsnet.a -lpthread -o $@
+	$(CC) $(CFLAGS) $< build/libdsnet.a -lpthread -lz -o $@
 
 # the server / client source compiled into the test (static functions fed exact bytes)
 build/test_srv: test/test_srv.c dsnet_server.c build/dsnet_link.o build/dsnet_client.o build/ds_i18n.o
-	$(CC) $(CFLAGS) $< build/dsnet_link.o build/dsnet_client.o build/ds_i18n.o -lpthread -o $@
+	$(CC) $(CFLAGS) $< build/dsnet_link.o build/dsnet_client.o build/ds_i18n.o -lpthread -lz -o $@
 build/test_sim: test/test_sim.c dsnet_client.c build/dsnet_link.o build/dsnet_server.o build/ds_i18n.o
-	$(CC) $(CFLAGS) $< build/dsnet_link.o build/dsnet_server.o build/ds_i18n.o -lpthread -o $@
+	$(CC) $(CFLAGS) $< build/dsnet_link.o build/dsnet_server.o build/ds_i18n.o -lpthread -lz -o $@
 
 # ds_modcheck.h (header only): settings suffix, DSMP_REJOIN line, the loader's hostmods plan JSON
 build/test_modcheck: test/test_modcheck.c ds_modcheck.h
@@ -45,10 +45,10 @@ test: build/test_dsnet build/test_link build/test_srv build/test_sim build/test_
 # AddressSanitizer build of the library + tests (memory errors abort with a report)
 asan:
 	@mkdir -p build/asan
-	$(CC) $(CFLAGS) -O1 -fsanitize=address -fno-omit-frame-pointer $(SRC) $(I18N) test/test_dsnet.c -lpthread -o build/asan/test_dsnet
-	$(CC) $(CFLAGS) -O1 -fsanitize=address -fno-omit-frame-pointer $(SRC) $(I18N) test/test_link.c -lpthread -o build/asan/test_link
-	$(CC) $(CFLAGS) -O1 -fsanitize=address -fno-omit-frame-pointer test/test_srv.c dsnet_link.c dsnet_client.c $(I18N) -lpthread -o build/asan/test_srv
-	$(CC) $(CFLAGS) -O1 -fsanitize=address -fno-omit-frame-pointer test/test_sim.c dsnet_link.c dsnet_server.c $(I18N) -lpthread -o build/asan/test_sim
+	$(CC) $(CFLAGS) -O1 -fsanitize=address -fno-omit-frame-pointer $(SRC) $(I18N) test/test_dsnet.c -lpthread -lz -o build/asan/test_dsnet
+	$(CC) $(CFLAGS) -O1 -fsanitize=address -fno-omit-frame-pointer $(SRC) $(I18N) test/test_link.c -lpthread -lz -o build/asan/test_link
+	$(CC) $(CFLAGS) -O1 -fsanitize=address -fno-omit-frame-pointer test/test_srv.c dsnet_link.c dsnet_client.c $(I18N) -lpthread -lz -o build/asan/test_srv
+	$(CC) $(CFLAGS) -O1 -fsanitize=address -fno-omit-frame-pointer test/test_sim.c dsnet_link.c dsnet_server.c $(I18N) -lpthread -lz -o build/asan/test_sim
 	./build/asan/test_link
 	./build/asan/test_srv
 	./build/asan/test_sim

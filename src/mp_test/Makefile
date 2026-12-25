@@ -9,7 +9,7 @@ all: build/test_mp
 
 build/test_mp: test_mp.c $(MP) $(NET) $(HDR)
 	@mkdir -p build
-	nice -n 19 $(CC) $(CFLAGS) test_mp.c $(MP) $(NET) -lpthread -o $@
+	nice -n 19 $(CC) $(CFLAGS) test_mp.c $(MP) $(NET) -lpthread -lz -o $@
 
 test: build/test_mp
 	nice -n 19 ./build/test_mp

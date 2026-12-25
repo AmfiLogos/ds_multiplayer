@@ -53,7 +53,8 @@ enum {
                          s->c u8 from + same. Outside the sim (like P_VIEW): relayed to every other player that is not
                          loading, never stamped, never in saves or hashes; n 0 = nothing selected */
 };
-/* SAVE: host -> server -> joiners (join point). PATCH: host -> server -> the players of a PATCH_POINT (partial resync).
+/* SAVE: host -> server -> joiners (join point), packed: dsnet_client.c save_pack; the server passes it on as it is.
+   PATCH: host -> server -> the players of a PATCH_POINT (partial resync).
    REPORT: guest -> server -> host, outside the sim (desync report part; the server stamps seq_after = the sender's slot). */
 enum { BLOB_SAVE = 1, BLOB_PATCH = 2, BLOB_REPORT = 3, BLOB_MAIL = 4, BLOB_FULL = 5 };   /* FULL: host's full-state list, tick = its step */   /* MAIL data: to_uid[16], from_uid[16] (server-stamped), u8 kind, payload */
 #define DSNET_MAX_REPORT (8u * 1024 * 1024)
