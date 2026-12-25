@@ -33,6 +33,7 @@ typedef struct sconn {
     char lines[DSNET_MODLINES_MAX];               /* the launcher's modset_lines, '\n'-joined */
     char opt[DSNET_MODOPT_MAX];                   /* lines of mods it runs but does not count now (custom difficulty), HELLO tail */
     int opt_used;                                 /* it joined with some of them counted (modset_refused) */
+    uint8_t caps;                                 /* CAP_* from the HELLO's end (0 = older guest) */
     char release[16];                             /* loader release after the name's NUL ("" = older peer) */
     uint32_t peer_ip; uint16_t peer_port;         /* TCP peer (host order; 0 = local socket pair or unknown): dsnet_server_peer */
     dsnet_blob_rx rx;
@@ -64,6 +65,7 @@ struct dsnet_server {
     size_t *log_off; uint32_t log_n, log_cap_n, log_base, jp_seq;
     /* latest join-point save */
     uint8_t *save; uint32_t save_len, save_tick, save_seq_after, blob_id;
+    uint8_t *save_z; uint32_t save_z_len; int save_z_tried;   /* the same save packed, made for the first guest that reads it */
     uint32_t spect_saves, spect_jps;           /* spectator joins served from the cached save / that needed a join point */
 };
 
@@ -173,13 +175,26 @@ static void patch_settle(dsnet_server *s) {
     s->patch_pending = 0;
 }
 
+static void save_drop(dsnet_server *s) {
+    free(s->save); s->save = NULL; s->save_len = 0;
+    free(s->save_z); s->save_z = NULL; s->save_z_len = 0; s->save_z_tried = 0;
+}
+
 static void send_save_to(dsnet_server *s, sconn *c) {
-    dsnet_link_send_blob(&c->link, ++s->blob_id, BLOB_SAVE, s->save_tick, s->save_seq_after, s->save, s->save_len);
+    if ((c->caps & CAP_SAVE_Z) && !s->save_z_tried) {
+        double t0 = dsnet_now_ms();
+        s->save_z_tried = 1; s->save_z = dsnet_save_pack(s->save, s->save_len, &s->save_z_len);
+        dsnet_logf("server: save %s (%u -> %u bytes, %.1f ms)", s->save_z ? "packed" : "not packed, it would not get smaller",
+                   s->save_len, s->save_z ? s->save_z_len : s->save_len, dsnet_now_ms() - t0);
+    }
+    int z = (c->caps & CAP_SAVE_Z) && s->save_z;
+    dsnet_link_send_blob(&c->link, ++s->blob_id, z ? BLOB_SAVE_Z : BLOB_SAVE, s->save_tick, s->save_seq_after,
+                         z ? s->save_z : s->save, z ? s->save_z_len : s->save_len);
     send_log_from(s, c, s->save_seq_after);
     c->status = ST_CATCHUP;
     c->ticks_behind = 0; c->behind_at = s->timer;
-    dsnet_logf("server: sent save (%u bytes, tick %u) + %u cmds to player %d",
-               s->save_len, s->save_tick, s->log_n - s->save_seq_after, c->id);
+    dsnet_logf("server: sent save (%u bytes, %u on the wire, tick %u) + %u cmds to player %d",
+               s->save_len, z ? s->save_z_len : s->save_len, s->save_tick, s->log_n - s->save_seq_after, c->id);
 }
 
 /* Foreign Expedition mail (guest or host): stamp the sender, send to the addressee (to_uid, zero = the host) */
@@ -367,14 +382,16 @@ static void on_hello(dsnet_server *s, sconn *c, const uint8_t *p, uint32_t n) {
     else if ((int)get32(p + 8) != s->round_mode) rej = DSNET_REJ_ROUNDING;
     else for (int i = 0; i < MAX_CONNS; i++)
         if (s->conn[i] && s->conn[i]->id >= 0 && !memcmp(s->conn[i]->uid, p + 12, 16)) rej = DSNET_REJ_DUP_ID;
-    c->release[0] = 0; c->opt[0] = 0; c->opt_used = 0;
-    if (!rej) {                                    /* name[] [NUL release [NUL optional lines]] */
+    c->release[0] = 0; c->opt[0] = 0; c->opt_used = 0; c->caps = 0;
+    if (!rej) {                                    /* name[] [NUL release [NUL optional lines [NUL caps]]] */
         const uint8_t *z = memchr(p + name_at + 1, 0, n - name_at - 1);
         if (z) {
             uint32_t ro = (uint32_t)(z - p) + 1, rl = n - ro; if (rl > DSNET_RELEASE_MAX) rl = DSNET_RELEASE_MAX;
             snprintf(c->release, sizeof c->release, "%.*s", (int)rl, (const char *)p + ro);
             const uint8_t *z2 = ro < n ? memchr(p + ro, 0, n - ro) : NULL;
             uint32_t oo = z2 ? (uint32_t)(z2 - p) + 1 : n, ol = n - oo;
+            const uint8_t *z3 = ol ? memchr(p + oo, 0, ol) : NULL;
+            if (z3) { if (z3 + 1 < p + n) c->caps = z3[1]; ol = (uint32_t)(z3 - p) - oo; }
             if (z2 && ol < sizeof c->opt) { memcpy(c->opt, p + oo, ol); c->opt[ol] = 0; }   /* too long (cut): none */
         }
     }
@@ -579,7 +596,7 @@ static void on_frame(dsnet_server *s, sconn *c, const uint8_t *p, uint32_t n) {
     case P_WORLD:
         if (c->is_host && n >= 49) {
             if (s->has_world && memcmp(s->world, p + 1, 16) && s->save) {   /* another world: the cached save is not it */
-                free(s->save); s->save = NULL; s->save_len = 0;
+                save_drop(s);
             }
             memcpy(s->world, p + 1, 48); s->world[47] = 0; s->has_world = 1;
         }
@@ -696,7 +713,7 @@ static void on_frame(dsnet_server *s, sconn *c, const uint8_t *p, uint32_t n) {
             free(c->rx.buf); c->rx.buf = NULL;
             return;
         }
-        free(s->save);
+        save_drop(s);
         s->save = c->rx.buf; s->save_len = c->rx.total;
         s->save_tick = c->rx.tick; s->save_seq_after = c->rx.seq_after;
         c->rx.buf = NULL;
@@ -1019,7 +1036,8 @@ void dsnet_server_stop(dsnet_server *s) {
     }
     for (int i = 0; i < s->npending; i++) close(s->pending_local[i]);
     close(s->listen_fd); close(s->wake[0]); close(s->wake[1]);
-    free(s->log); free(s->log_off); free(s->save);
+    save_drop(s);
+    free(s->log); free(s->log_off);
     pthread_mutex_destroy(&s->mu);
     free(s);
 }
