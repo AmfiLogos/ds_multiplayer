@@ -23,9 +23,9 @@ RIG = os.path.expanduser('~/ds_multiplayer/rig/rig.py')
 STATE = os.path.join(os.environ.get('WINBOT_STATE') or os.path.expanduser('~/.ds_winbot'), 'mac_state.json')   # outside the repo
 SEED = os.path.join(lrig.SEED_DATA, 'Saves')
 WIKI_SAVES = os.path.expanduser('~/dungeonsettlersdb/site/assets/saves')
-SAVES = {'hub': os.path.join(WIKI_SAVES, 'base_27498443.json') if os.path.exists(os.path.join(WIKI_SAVES, 'base_27498443.json'))
+SAVES = {'hub': os.path.join(WIKI_SAVES, 'base_27594528.json') if os.path.exists(os.path.join(WIKI_SAVES, 'base_27594528.json'))
                 else os.path.join(SEED, 'MoonlightBrigade__AutoSave_41e9c1bb8790492cbdc10f4dcad22179_0.json'),
-         'dungeon': os.path.join(WIKI_SAVES, 'boss_golem_27498443.json') if os.path.exists(os.path.join(WIKI_SAVES, 'boss_golem_27498443.json'))
+         'dungeon': os.path.join(WIKI_SAVES, 'boss_golem_27594528.json') if os.path.exists(os.path.join(WIKI_SAVES, 'boss_golem_27594528.json'))
                     else os.path.join(SEED, 'ElvenExpedition__AutoSave_f816ebc6195c432c9fff754b75ee3738_0.json')}
 B = dict(MULTIPLAYER=1, HOST=2, BACK=3, LOAD_SAVE=7, START=10, LEAVE=12, JOIN_ADDR=14, CONNECT=15)   # enum mpm_button (mpmenu.h)
 

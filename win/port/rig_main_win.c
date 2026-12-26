@@ -95,8 +95,8 @@ static Filt FILT[] = {
     { "ui ClanDataContainer.get_MaxPopulation", "ClanDataContainer", (void *)filt5, 0, 0, "Refactor", 0, 0 },       /* 29 */
     /* core_next fast mp load (mp_game.c h_stabilize): the campaign load's wait coroutine is one body with the map
        transition finalization / abort waits (d__13, d__9); only the load's iterator class gets the skip
-       (d__103 on build 25846389, d__109 on Update 4 build 27498443). */
-    { "WaitUntilGameStabilizes.MoveNext", "<WaitUntilGameStabilizes>d__103|<WaitUntilGameStabilizes>d__109", (void *)filt6, 0, 0 },  /* 3 */
+       (d__103 on build 25846389, d__109 on build 27498443, d__111 on build 27594528). */
+    { "WaitUntilGameStabilizes.MoveNext", "<WaitUntilGameStabilizes>d__103|<WaitUntilGameStabilizes>d__109|<WaitUntilGameStabilizes>d__111", (void *)filt6, 0, 0 },  /* 3 */
 };
 #define NFILT 7
 /* main thread, first MainFlow.Update (il2cpp is up, managed code runs): the late entries' class pointers. Not at their

@@ -555,7 +555,7 @@ class Win:
              'DSRIG_WRITE_DIRS': WORK, 'DSRIG_READ_DIRS': WORK,  # test-command file paths: the copy folder + the test work folder
              'DSL_CLOUD': '0', 'DSMODDED_NO_STEAM': '1',     # never the owner's Steam Cloud from a test copy (VM = his account)
              'DSL_MODS_DIR': ROOT + r'\mods', 'DSL_PROFILE': DATA + r'\Mods\active.json',
-             'DSL_LOG_DIR': PROF, 'DSML_SESSION': DATA + r'\Mods\worlds.json', 'DSML_BUILD': os.environ.get('DSML_BUILD', '27498443'), 'DSML_APP': GAME,
+             'DSL_LOG_DIR': PROF, 'DSML_SESSION': DATA + r'\Mods\worlds.json', 'DSML_BUILD': os.environ.get('DSML_BUILD', '27594528'), 'DSML_APP': GAME,
              'DSML_DATA': DATA, 'DSML_GAME_SAVES': WORK + r'\fake_gamesaves', 'DSL_UI_TEST': UITEST, 'DSL_STEAM': '0',
              'DSML_ROOT': ROOT, 'DOORSTOP_DISABLE': '1', 'DSL_UPDATE': '0'}
         e.update(extra or {})                                # a value None leaves that variable out

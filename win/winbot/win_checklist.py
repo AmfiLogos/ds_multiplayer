@@ -36,7 +36,7 @@ MAC_COPY = os.environ.get('MAC_COPY', 'W')
 MAC_CTL = os.path.join(MAC_LOADER, 'test_env', 'instances', MAC_COPY, 'ctl.sock')
 SAVES = os.path.expanduser('~/dungeonsettlersdb/site/assets/saves')
 ZETU = 'zetu-suite'
-BASE_MODS = ['custom-modes', 'live-hp', 'multiplayer']               # Update 4 (27498443): matches Setup.exe default active.json (hell-difficulty auto-runs as custom_difficulty)
+BASE_MODS = ['custom-modes', 'live-hp', 'multiplayer']               # Update 4 (27594528): matches Setup.exe default active.json (hell-difficulty auto-runs as custom_difficulty)
 LANG = {'en': 0, 'de': 3, 'ru': 4}
 TEST_ENV = {'DSL_SOFT_TEST': '1'}                                    # the loader's test request files (warn_load ...), test starts only
 GAME_SAVE_NAME = 'AshHunter__AutoSave_c88ac7e819f54532914b71c9929c4ba8_0.json'
@@ -762,7 +762,7 @@ def itemP(w, rep, a):
     # (never the owner's LocalLow / Steam Cloud saves). No DSRIG_CTL, no DSRIG_PORT, no token, no test variables.
     pe = {'SteamAppId': '2798330', 'SteamGameId': '2798330', 'DSRIG_DIR': W.PROF, 'DSRIG_LIVE': '1', 'DSRIG_FPS': '60',
           'DSL_MODS_DIR': W.ROOT + r'\mods', 'DSL_PROFILE': W.DATA + r'\Mods\active.json', 'DSL_LOG_DIR': W.PROF,
-          'DSML_SESSION': W.DATA + r'\Mods\worlds.json', 'DSML_BUILD': os.environ.get('DSML_BUILD', '27498443'), 'DSML_APP': W.GAME, 'DSML_DATA': W.DATA,
+          'DSML_SESSION': W.DATA + r'\Mods\worlds.json', 'DSML_BUILD': os.environ.get('DSML_BUILD', '27594528'), 'DSML_APP': W.GAME, 'DSML_DATA': W.DATA,
           'DSML_GAME_SAVES': W.WORK + r'\fake_gamesaves', 'DSL_STEAM': '0', 'DSML_ROOT': W.ROOT, 'DOORSTOP_DISABLE': '1'}
     env = [f'{k}={w.expand(v)}' for k, v in pe.items()]
     genv = getattr(w, '_genv', None) or {}
@@ -815,8 +815,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('--out', required=True); p.add_argument('--setup'); p.add_argument('--prev-setup')
     p.add_argument('--items', default='1,2,3,4,5'); p.add_argument('--mac-build'); p.add_argument('--mp-dll')
-    p.add_argument('--save-base', default=os.path.join(SAVES, 'base_27498443.json'))
-    p.add_argument('--save-dungeon', default=os.path.join(SAVES, 'boss_golem_27498443.json'))
+    p.add_argument('--save-base', default=os.path.join(SAVES, 'base_27594528.json'))
+    p.add_argument('--save-dungeon', default=os.path.join(SAVES, 'boss_golem_27594528.json'))
     p.add_argument('--save-host', default=SEED_7)
     p.add_argument('--update-only', action='store_true')
     p.add_argument('--http-record', action='store_true')             # item P: record the HTTP case instead of failing on it             # item 1: only the new Setup over the installed one                    # Mac host for items 3 / 4 (vmwin2's passing rejoin: this save)

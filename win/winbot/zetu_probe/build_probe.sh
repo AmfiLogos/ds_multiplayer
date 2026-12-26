@@ -11,6 +11,6 @@ git -C $L show ${REF}:loader/sdk/dsl_sdk.h > build/src/dsl_sdk.h
   -Ibuild/src -shared -Wl,--no-insert-timestamp -o build/zetu-probe/zetu-probe.dll build/src/zetu_probe.c -Wl,--export-all-symbols -static -static-libgcc
 cat > build/zetu-probe/mod.json <<'J'
 { "id": "zetu-probe", "name": "zetu probe (test)", "version": "0.0.1", "kind": "code", "api": 2, "scope": "client", "hidden": true,
-  "game_builds": ["25846389", "27498443"], "platforms": { "win-x64": { "entry": "zetu-probe.dll" } } }
+  "game_builds": ["25846389", "27498443", "27594528"], "platforms": { "win-x64": { "entry": "zetu-probe.dll" } } }
 J
 echo "built build/zetu-probe ($(git -C $L rev-parse --short $REF))"

@@ -2,7 +2,7 @@
 
 What we are working on, what comes next, and where you can help.
 
-Updated: 2026-12-21
+Updated: 2026-12-26
 
 Dungeon Settlers Modded is made of three repos. Each item below is listed once, in the repo that does the work:
 
@@ -26,6 +26,7 @@ Dungeon Settlers Modded is made of three repos. Each item below is listed once, 
 
 ## Done
 
+- **0.1.37 (2026-12-26, kit v0.1.43).** Added Mac and Windows support for Dungeon Settlers v0.4.42, made joining a running world much faster with packed saves, fixed Windows Foreign Expedition save transfers and PvP/pickup session resets, and tightened multiplayer input checks.
 - **0.1.36 (2026-12-21, kit v0.1.42).** Full Windows Update 4 support and Mac/Windows cross-play, plus a fix for missing Multiplayer tags and broken Remove Tag text in Load Campaign on Update 4.
 - **0.1.35 (2026-12-20, kit v0.1.40).** Added Update 4 ranching and capture orders in multiplayer, updated Bring Units and PvP for Update 4 growth rates, Black Carapace gear, Spears, and natural sub-trees, and made map hover smoother.
 - **0.1.34 (2026-12-19, kit v0.1.37).** Added Mac support for Update 4 on the main Steam branch, with updated map-ping sounds and PvP downed-unit detection.

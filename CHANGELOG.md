@@ -4,6 +4,14 @@ What changed in each version, newest first. Downloads: the GitHub releases of th
 
 ## Multiplayer (multiplayer)
 
+### 0.1.37 (2026-12-26)
+
+- Added Mac and Windows support for Dungeon Settlers v0.4.42 alongside earlier supported game versions, keeping Mac and Windows cross-play in sync.
+- Joining a running world is much faster because the host now packs the save before sending it.
+- Fixed Foreign Expedition save transfers on Windows so returned progress applies reliably.
+- Fixed PvP matches and item pickup areas not resetting cleanly when starting a new session after leaving an earlier one.
+- Tightened checks on multiplayer messages, save transfers, and unit data so malformed data is safely ignored.
+
 ### 0.1.36 (2026-12-21)
 
 - Windows: now works on Dungeon Settlers Update 4 alongside the previous game version, including cross-play between Mac and Windows that stays in sync.
